@@ -55,7 +55,7 @@ Resumo cronológico. A história completa, com o porquê de cada decisão, está
 ## Estado (última verificação no jogo: 01/12/2026)
 
 - Passa por boot, menu de idioma, vídeo de abertura, título e cutscenes com legenda, e chega à primeira cena 3D de gameplay.
-- Na cena 3D (01/12), cenário, cores, personagem e caixa de diálogo (com texto) batem com a referência do PCSX2 depois da correção das franjas coloridas. O halo dos holofotes no `hw` e a água do cais (faixas coloridas, árvores faltando) foram corrigidos no mesmo dia. Diferença conhecida: uma linha escura curta em algumas cenas de corte, presente também na CPU ([`docs/visual-glitches.md`](docs/visual-glitches.md)).
+- Na cena 3D (01/12), cenário, cores, personagem e caixa de diálogo (com texto) batem com a referência do PCSX2 depois da correção das franjas coloridas. O halo dos holofotes no `hw` e a água do cais (faixas coloridas, árvores faltando) foram corrigidos no mesmo dia. A linha escura curta em algumas cenas de corte é do próprio vídeo MPEG, não do port ([`docs/visual-glitches.md`](docs/visual-glitches.md)).
 - **Sem som.** Memory card não testado.
 - **Gameplay 3D quase na velocidade original:** com vídeo a 60 Hz (`PS2X_VIDEO_HZ=60`) a cena fica em ~59,95 vsync/s (01/12), **30 quadros/s** com a velocidade do jogo ajustada ([`docs/frame-pacing.md`](docs/frame-pacing.md)). Desde 01/12 o `game.toml` liga 60 Hz por padrão (`PS2X_VIDEO_HZ=50` no ambiente volta ao PAL original, 25 quadros/s). Medido também numa rota longa de gameplay (~200 s, várias áreas): média de 30,00 quadros/s, pior segundo 29,5, depois da correção do `JR` do VU1. Vídeos pré-gravados a 60 Hz ainda não conferidos.
 
