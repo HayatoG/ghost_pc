@@ -31,7 +31,8 @@ namespace ps2_vu_thread
         MsgMpg = 3,       // a = dest byte address, payload = code
         MsgUnpack = 4,    // payload = handler-defined struct + source bytes
         MsgCall = 5,      // a = startPC, b = top | itop << 16, c = flags (bit0 = MSCNT)
-        MsgCount = 6
+        MsgVsyncHash = 6, // a/b = vsync tick (low/high), payload = registradores de display (oraculo de determinismo)
+        MsgCount = 7
     };
 
     struct MsgHeader
@@ -73,6 +74,8 @@ namespace ps2_vu_thread
         std::atomic<uint64_t> vuBusyNs{0};     // thread VU1 executando itens
         std::atomic<uint64_t> callMsgs{0};
         bool lockstep = false;
+        bool fullVsyncSync = false; // PS2X_VU_VSYNC_SYNC=full: o EE esvazia o anel em todo VBlank
+        uint64_t vsyncMark = 0;     // head no VBlank anterior (so o EE usa)
         int initState = 0; // 0 = nao decidido, 1 = desligado, 2 = ligado
     };
 
@@ -167,6 +170,8 @@ namespace ps2_vu_thread
         s.ring = new uint8_t[s.capacity];
         s.eeTid = std::this_thread::get_id();
         s.lockstep = std::getenv("PS2X_VU_THREAD_LOCKSTEP") != nullptr;
+        const char *vsyncSync = std::getenv("PS2X_VU_VSYNC_SYNC");
+        s.fullVsyncSync = vsyncSync != nullptr && std::strcmp(vsyncSync, "full") == 0;
         s.initState = 2;
         std::thread(consumerLoop).detach();
         s.active.store(true, std::memory_order_release);
@@ -201,28 +206,33 @@ namespace ps2_vu_thread
         WaitLockstep = 6
     };
 
+    // Somente EE: espera a thread VU1 executar tudo o que foi publicado ate `position` (um valor de head).
+    inline void waitUntil(uint64_t position, int reason)
+    {
+        State &s = g_state;
+        if (s.tail.load(std::memory_order_acquire) >= position)
+            return;
+        s.waitsIdle.fetch_add(1, std::memory_order_relaxed);
+        s.waitsByReason[reason & 7].fetch_add(1, std::memory_order_relaxed);
+        const auto t0 = std::chrono::steady_clock::now();
+        wakeConsumer();
+        int spins = 0;
+        while (s.tail.load(std::memory_order_acquire) < position)
+        {
+            if (++spins > 64)
+                std::this_thread::yield();
+        }
+        s.waitIdleNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                   std::chrono::steady_clock::now() - t0).count()),
+                               std::memory_order_relaxed);
+    }
+
     inline void waitIdle(int reason = WaitGsFrontend)
     {
         State &s = g_state;
         if (!onEe())
             return;
-        const uint64_t head = s.head.load(std::memory_order_relaxed);
-        if (s.tail.load(std::memory_order_acquire) != head)
-        {
-            s.waitsIdle.fetch_add(1, std::memory_order_relaxed);
-            s.waitsByReason[reason & 7].fetch_add(1, std::memory_order_relaxed);
-            const auto t0 = std::chrono::steady_clock::now();
-            wakeConsumer();
-            int spins = 0;
-            while (s.tail.load(std::memory_order_acquire) != head)
-            {
-                if (++spins > 64)
-                    std::this_thread::yield();
-            }
-            s.waitIdleNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                       std::chrono::steady_clock::now() - t0).count()),
-                                   std::memory_order_relaxed);
-        }
+        waitUntil(s.head.load(std::memory_order_relaxed), reason);
         if (s.afterIdle)
             s.afterIdle();
     }
@@ -303,5 +313,24 @@ namespace ps2_vu_thread
         if (n2)
             std::memcpy(dst + n1, p2, n2);
         endPush(hdr);
+    }
+
+    // VBlankStart: a thread VU1 pode ficar ate um vsync atras do EE. O que a tela mostra continua ordenado pelas
+    // esperas nos registradores privilegiados do GS (a troca de buffer) e todo acesso direto do EE continua
+    // esperando o anel vazio.
+    inline void syncVblank()
+    {
+        State &s = g_state;
+        if (!onEe())
+            return;
+        if (s.fullVsyncSync)
+        {
+            waitIdle(WaitVblank);
+            return;
+        }
+        const uint64_t published = s.head.load(std::memory_order_relaxed);
+        wakeConsumer();
+        waitUntil(s.vsyncMark, WaitVblank);
+        s.vsyncMark = published;
     }
 } // namespace ps2_vu_thread

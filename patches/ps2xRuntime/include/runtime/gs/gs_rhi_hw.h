@@ -253,6 +253,7 @@ namespace gs_rhi
     {
         bool headless = false;     // no window / swapchain (tools, tests)
         bool showWindow = true;
+        bool primaryWindow = false; // the game's only visible window: takes focus, keyboard and close
         bool vsync = false;
         bool debugLayer = false;
         bool linearPresent = false;

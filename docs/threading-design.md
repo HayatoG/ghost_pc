@@ -568,10 +568,13 @@ Diagnóstico até aqui:
 - A taxa é a mesma (5,95 ± 0,01) em três configurações diferentes: cheira a uma espera quantizada por vsync (~168 ms),
   não a falta de CPU. Descartados: notify por item (g6 tirou e nada mudou), backend D3D11 na thread VU1 (com
   `hw-thread` igual), espera do EE no anel (medida ~0).
-- Lição de build (afeta todo mundo): o `rules.ninja` do `build_perf` tem `msvc_deps_prefix` com a acentuação
-  corrompida ("Observa��o: incluindo arquivo:"), então o ninja **não registra dependências de header**: mudar um `.h`
-  não recompila quem o inclui. Duas builds intermediárias desta etapa saíram com layouts diferentes da mesma struct
-  entre `.obj` (contadores sem sentido) até eu tocar os `.cpp`. Ao editar header: `touch` nos `.cpp` que o incluem.
+- Lição de build (afeta todo mundo): no `build_perf` o ninja **não registrava dependências de header** (mudar um `.h`
+  não recompilava quem o inclui). Duas builds intermediárias desta etapa saíram com layouts diferentes da mesma struct
+  entre `.obj` (contadores sem sentido) até eu tocar os `.cpp`.
+  **Causa e correção (30/11):** o prefixo não estava corrompido; o `msvc_deps_prefix` foi gravado na página de código
+  850 e os builds seguintes rodaram num terminal em UTF-8 (65001), onde o `cl` em português escreve outros bytes. O
+  `tools/build.ps1` da base agora troca a página de código para a do prefixo e avisa se sobrar objeto sem
+  dependências. 32 dos 59 objetos de `ps2_runtime` estavam assim e foram recompilados.
 
 ### 10.7.4 Pendências (próximos passos)
 
@@ -581,6 +584,61 @@ Diagnóstico até aqui:
 2. Medir o vsync/s absoluto na janela 7530-7640 com a máquina livre (`MAQUINA.lock`), off contra vu.
 3. `vu-verify` (sombra) se a etapa voltar a ser candidata.
 4. Se o desenho de 1 anel for mantido, documentar que o GS fica na thread VU1 (com `hw-thread`, 3 threads: EE, VU1+frontend, backend).
+
+### 10.7.5 Causa encontrada e corrigida (01/12/2026)
+
+**Não era espera: era cópia.** O amostrador ganhou a atribuição por pilha (`<perfil>.callers`: primeira função nossa
+acima de cada amostra que caiu em DLL do sistema). No modo `vu`, **11 853 de 12 123** amostras fora do exe vinham do
+`memcpy` do segundo trecho de `ps2_vu_thread::push` (a cópia para dentro do anel, feita pela `vcruntime`, por isso
+"fora do módulo"). Em `processVIF1Data`, `sourceBytes` valia `sizeBytes - pos`, **todo o resto do pacote DMA**, e o
+modo `vu` copiava isso para o anel a cada UNPACK: custo quadrático. No modo serial o valor não custava nada, porque o
+decodificador só lê o necessário. Os contadores não acusavam (o EE não esperava a VU1 nem enchia o anel), e as
+hipóteses de timer, `yield` e mutex da seção acima estavam erradas.
+
+**Correção:** `sourceBytes = min(sizeBytes - pos, totalBytes + 4)`; os 4 bytes são a palavra extra que o V3-32 lê
+além do último vetor.
+
+| Cena 3D, `hw`, limite de 60 no loop do host, vídeo a 50 Hz, duas corridas | vsync/s na janela 7530-7640 | Quadros de jogo/s |
+|---|---|---:|
+| `PS2X_THREADS` desligado | 29,50 / 29,79 | ~14,8 |
+| `PS2X_THREADS=vu` corrigido | **49,16 / 49,17** | **~24,6** |
+| `vu` antes da correção | 4,49 | ~2,2 |
+
+- **Oráculo** (`PS2X_GUEST_CLOCK_ONLY=1`, `PS2X_GS_STREAM_HASH`, `determinism_scene3d.txt`): desligado e `vu` produzem
+  as mesmas 7620 linhas, md5 `35004f17b285988e2e4d62d0995e760c`, igual à referência de 05/11.
+- Contadores com `vu` (vsync 7650 a 7750): EE parado em `waitIdle` 0 ms, anel cheio 0 ms, thread VU1 ocupada ~70 % do
+  tempo. A cena passa a bater no limite de 50 Hz do PAL.
+- As pendências 1 e 2 da seção 10.7.4 ficam resolvidas.
+
+### 10.7.6 Sincronismo no VBlank: um vsync de folga (01/12/2026)
+
+Com a cópia corrigida e a thread do jogo mais leve (`docs/relatorio-performance.md`, seção 12), o perfil a 60 Hz
+passou a mostrar **15 % das amostras da thread do jogo dentro de `waitIdle`** (1181 de 8010): o EE esvaziava o anel em
+todo VBlank. Como o jogo entrega um quadro a cada 2 vsyncs, a espera do vsync do meio do quadro impedia as duas
+threads de trabalharem ao mesmo tempo.
+
+**Agora** (`ps2_vu_thread::syncVblank`) o EE espera apenas o que foi publicado **até o VBlank anterior**: a thread VU1
+pode ficar no máximo um vsync atrás. Continuam esperando o anel vazio:
+
+- registradores privilegiados do GS (MMIO e `applyGsDispEnv`, ou seja, a troca de buffer);
+- todo acesso direto do EE ao frontend do GS, à memória da VU1 e ao estado do árbitro.
+
+O fechamento do hash por vsync (oráculo) virou uma mensagem do anel (`MsgVsyncHash`), processada na ordem do
+programa; por isso o oráculo continua valendo neste caminho. `PS2X_VU_VSYNC_SYNC=full` volta ao comportamento antigo.
+
+| Cena 3D, `hw`, vídeo a 60 Hz, duas corridas | vsync/s na janela 7530-7640 | Quadros de jogo/s |
+|---|---|---:|
+| Espera completa no VBlank | 56,91 / 56,24 | ~28,3 |
+| Um vsync de folga | **59,95 / 59,96** (no limitador) | **~30** |
+
+- Oráculo (`profile_scene3d.txt`, 8400 linhas): md5 `9546272cf3a3984213e77b168ca81dc3`, igual ao anterior.
+- Cadência na cena: 400 quadros desenhados em 800 vsyncs (7600 a 8399), todos os intervalos de exatamente 2.
+- Contadores até o vsync 7800: 3 esperas do EE (todas em registradores do GS), 0 ms parado.
+- Imagem: capturas nos mesmos vsyncs com o relógio só do convidado são iguais antes e depois (salvo 6 pixels de ruído
+  da GPU, reproduzidos numa segunda corrida). Em corridas ao vivo (`PS2X_GS_HW_CPUFRAME=1`, 33 capturas de 7602 a 7794,
+  uma do executável anterior e duas do novo) todos os quadros estão completos e a sequência de estados é a mesma;
+  diferenças de pixels entre executáveis têm o mesmo tamanho das diferenças entre duas corridas do mesmo executável.
+  Um retângulo translúcido visto numa captura isolada é a animação de abertura da caixa de diálogo.
 
 ## 11. Fontes consultadas
 

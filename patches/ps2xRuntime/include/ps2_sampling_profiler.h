@@ -13,9 +13,13 @@
 // RVAs into function names with the linker map (/MAP), so no PDB or external profiler is needed.
 //
 // Enabled with PS2X_PROFILE_SECONDS (duration) and optionally PS2X_PROFILE_DELAY (warm-up, default 20 s) and
-// PS2X_PROFILE_OUT (output path, default ps2_profile.txt). Windows only; elsewhere it is a no-op.
+// PS2X_PROFILE_OUT (output path, default ps2_profile.txt). PS2X_PROFILE_THREAD=vu samples the VU1 thread instead
+// of the game thread (needs PS2X_THREADS=vu). Windows only; elsewhere it is a no-op.
 namespace ps2_perf
 {
+    // Marks the calling thread as the one sampled with PS2X_PROFILE_THREAD=vu. Only the first call counts.
+    void registerProfiledVuThread();
+
     // PS2X_MEMWATCH: polls guest RAM words and reports who changes them.
     void startMemWatch(void *threadHandle, const uint8_t *ram, std::atomic<uint32_t> *guestPc);
 

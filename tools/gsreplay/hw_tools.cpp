@@ -6,6 +6,13 @@
 //   gsreplay hwstats <rec>                             render-target / texture-source statistics (no GPU)
 //   gsreplay hwuploadcheck <rec>                       fast host->local upload vs GSCpuBackend (byte compare)
 //   gsreplay hwdraws <rec> 0xFFFF                      draws with a bit-level FBMSK
+//   gsreplay touch <rec> <block> [from] [to]           transfers/draws/textures at one block address
+//   gsreplay pixeltrace <rec> <fbp> <fbw> <x> <y> [max] CPU replay: every record that changes that CT32 pixel
+//   gsreplay cpudump <rec> <fbp> <fbw> <w> <h> <dir> [every] [record]  CPU replay: PPM of a CT32 frame at every Nth
+//                                                     present (0 = never) and right after one record
+//   gsreplay hwshot <rec> <scale> <fbp> <fbw> <psm> <out.ppm> [record]  HW replay up to a record (default: all),
+//                                                     then a colour render target at the internal resolution
+//   gsreplay records <rec> <from> <to>                 prints records [from, to)
 // Recordings and dumps contain game data: keep them in work/ (not versioned).
 #include "gsreplay.h"
 #include "runtime/gs/gs_hw_backend.h"
@@ -392,6 +399,189 @@ namespace
         return 0;
     }
 
+    // CPU replay; after every record reads one CT32 pixel of (fbp, fbw) and prints the records that change it.
+    int CmdPixelTrace(const char *path, uint32_t fbp, uint32_t fbw, uint32_t x, uint32_t y, int maxPrints)
+    {
+        std::vector<uint8_t> vram;
+        std::vector<Rec> recs;
+        if (!LoadRecordingRaw(path, vram, recs))
+            return 2;
+        std::unique_ptr<GSRasterBackend> cpu(CreateBackendNew());
+        std::vector<uint8_t> cvram(kVramBytes, 0);
+        cpu->Initialize(cvram.data(), kVramBytes);
+        {
+            std::FILE *f = std::fopen(path, "rb");
+            if (!f || !RestoreBackendNew(cpu.get(), f))
+                return 2;
+            std::fclose(f);
+        }
+        std::vector<uint8_t> scratch;
+        uint32_t last = cpu->ReadVram(0, fbp * 32u, fbw, x, y);
+        std::printf("pixel fbp=0x%x fbw=%u (%u,%u) start=%08x\n", fbp, fbw, x, y, last);
+        int presents = 0;
+        for (size_t i = 0; i < recs.size() && maxPrints > 0; ++i)
+        {
+            Apply(*cpu, recs[i], scratch);
+            if (recs[i].type == 9)
+                std::printf("-- present %d (record %zu)\n", ++presents, i);
+            const uint32_t now = cpu->ReadVram(0, fbp * 32u, fbw, x, y);
+            if (now == last)
+                continue;
+            std::printf("record %zu: %08x -> %08x\n", i, last, now);
+            PrintPrim(recs[i]);
+            last = now;
+            --maxPrints;
+        }
+        return 0;
+    }
+
+    // CPU replay; dumps a CT32 frame (fbp, fbw, w x h) as PPM at every Nth present and/or right after record `stopAt`.
+    int CmdCpuDump(const char *path, uint32_t fbp, uint32_t fbw, int w, int h, const char *dir, uint32_t every, size_t stopAt)
+    {
+        std::vector<uint8_t> vram;
+        std::vector<Rec> recs;
+        if (!LoadRecordingRaw(path, vram, recs))
+            return 2;
+        std::unique_ptr<GSRasterBackend> cpu(CreateBackendNew());
+        std::vector<uint8_t> cvram(kVramBytes, 0);
+        cpu->Initialize(cvram.data(), kVramBytes);
+        {
+            std::FILE *f = std::fopen(path, "rb");
+            if (!f || !RestoreBackendNew(cpu.get(), f))
+                return 2;
+            std::fclose(f);
+        }
+        std::vector<uint8_t> scratch;
+        const FrameKey k{fbp, fbw, GS_PSM_CT32};
+        Box b;
+        b.x1 = w - 1;
+        b.y1 = h - 1;
+        uint64_t presents = 0;
+        char name[512];
+        for (size_t i = 0; i < recs.size(); ++i)
+        {
+            Apply(*cpu, recs[i], scratch);
+            if (stopAt != 0 && i == stopAt)
+            {
+                cpu->Flush();
+                std::snprintf(name, sizeof(name), "%s/r%07zu_fbp%03x.ppm", dir, i, fbp);
+                WritePpm(name, cvram.data(), k, b);
+                break;
+            }
+            if (recs[i].type != 9)
+                continue;
+            ++presents;
+            if (every == 0 || (presents % every) != 0)
+                continue;
+            std::snprintf(name, sizeof(name), "%s/p%03llu_fbp%03x.ppm", dir, static_cast<unsigned long long>(presents), fbp);
+            WritePpm(name, cvram.data(), k, b);
+        }
+        std::printf("records=%zu presents=%llu\n", recs.size(), static_cast<unsigned long long>(presents));
+        return 0;
+    }
+
+    // HW replay (no CPU reference) up to record `stopAt` (0 = the whole recording), then the colour render
+    // target (fbp, fbw, psm) as a PPM at the internal resolution (what the GPU holds, before any write-back).
+    int CmdHwShot(const char *path, uint32_t scale, uint32_t fbp, uint32_t fbw, uint32_t psm, const char *out, size_t stopAt)
+    {
+        std::vector<uint8_t> vram;
+        std::vector<Rec> recs;
+        if (!LoadRecordingRaw(path, vram, recs))
+            return 2;
+        HwImpl hw;
+        if (!OpenHw(path, scale, hw))
+            return 2;
+        std::vector<uint8_t> scratch;
+        const size_t end = stopAt ? std::min(stopAt + 1, recs.size()) : recs.size();
+        for (size_t i = 0; i < end; ++i)
+            Apply(*hw.backend, recs[i], scratch);
+        std::vector<uint8_t> rgba;
+        uint32_t w = 0, h = 0;
+        if (!hw.backend->ReadSurfaceScaled(fbp, fbw, psm, rgba, w, h))
+        {
+            std::printf("no render target fbp=0x%x fbw=%u psm=%u\n", fbp, fbw, psm);
+            return 1;
+        }
+        std::FILE *f = std::fopen(out, "wb");
+        if (!f)
+            return 2;
+        std::fprintf(f, "P6\n%u %u\n255\n", w, h);
+        std::vector<uint8_t> row(static_cast<size_t>(w) * 3u);
+        for (uint32_t y = 0; y < h; ++y)
+        {
+            for (uint32_t x = 0; x < w; ++x)
+                std::memcpy(&row[x * 3u], &rgba[(static_cast<size_t>(y) * w + x) * 4u], 3);
+            std::fwrite(row.data(), 1, row.size(), f);
+        }
+        std::fclose(f);
+        std::printf("x%u fbp=0x%x fbw=%u psm=%u: %ux%u -> %s (records 0..%zu)\n", scale, fbp, fbw, psm, w, h, out, end - 1);
+        std::printf("hw: %s\n", hw.backend->StatsLine().c_str());
+        return 0;
+    }
+
+    // Prints records [from, to).
+    int CmdRecords(const char *path, size_t from, size_t to)
+    {
+        std::vector<uint8_t> vram;
+        std::vector<Rec> recs;
+        if (!LoadRecordingRaw(path, vram, recs))
+            return 2;
+        for (size_t i = from; i < recs.size() && i < to; ++i)
+        {
+            std::printf("record %zu:\n", i);
+            PrintPrim(recs[i]);
+        }
+        return 0;
+    }
+
+    // Records in [from, to) that touch one block address: transfers to it, draws into it (FBP) or sampling it (TBP).
+    int CmdTouch(const char *path, uint32_t block, size_t from, size_t to)
+    {
+        std::vector<uint8_t> vram;
+        std::vector<Rec> recs;
+        if (!LoadRecordingRaw(path, vram, recs))
+            return 2;
+        for (size_t i = from; i < recs.size() && i < to; ++i)
+        {
+            const Rec &r = recs[i];
+            if (r.type == 9)
+                std::printf("record %zu: present\n", i);
+            if (r.type == 3)
+            {
+                const auto *t = reinterpret_cast<const GSTransferCommand *>(r.data.data());
+                if (block == 0xFFFFFFFFu || t->bitbltbuf.dbp == block || t->bitbltbuf.sbp == block)
+                    std::printf("record %zu: xfer dir=%u dbp=0x%x dbw=%u dpsm=%u sbp=0x%x size=%ux%u pos=%u,%u\n", i, t->direction, t->bitbltbuf.dbp,
+                                t->bitbltbuf.dbw, t->bitbltbuf.dpsm, t->bitbltbuf.sbp, t->trxreg.rrw, t->trxreg.rrh, t->trxpos.dsax, t->trxpos.dsay);
+            }
+            if (block == 0xFFFFFFFFu && r.type != 1 && r.type != 3)
+                std::printf("record %zu: type %u size %zu\n", i, r.type, r.data.size());
+            if (r.type != 1)
+                continue;
+            const auto *b = reinterpret_cast<const GSPrimitiveBatch *>(r.data.data());
+            const GSContext &c = b->state.context;
+            const bool fb = c.frame.fbp * 32u == block, tx = b->state.prim.tme && c.tex0.tbp0 == block;
+            if (fb || tx)
+                std::printf("record %zu: %s%s prim=%u fbp=0x%x fbw=%u fpsm=%u tbp=0x%x tbw=%u tpsm=%02x tw=%u th=%u alpha=%llx\n", i, fb ? "draw" : "",
+                            tx ? " tex" : "", b->state.prim.type, c.frame.fbp, c.frame.fbw, c.frame.psm, c.tex0.tbp0, c.tex0.tbw, c.tex0.psm,
+                            c.tex0.tw, c.tex0.th, (unsigned long long)c.alpha);
+            if (tx && std::getenv("TOUCH_UV"))
+            {
+                // texel coordinates of the three vertices (STQ: s/q*w; FST: u/16)
+                const float w = float(1u << c.tex0.tw), h = float(1u << c.tex0.th);
+                std::printf("   uv");
+                for (int v = 0; v < 3; ++v)
+                {
+                    const auto &vx = b->vertices[v];
+                    const float u = b->state.prim.fst ? vx.u / 16.0f : (vx.q != 0.0f ? vx.s / vx.q * w : 0.0f);
+                    const float t = b->state.prim.fst ? vx.v / 16.0f : (vx.q != 0.0f ? vx.t / vx.q * h : 0.0f);
+                    std::printf(" (%.1f,%.1f)", u, t);
+                }
+                std::printf(" tex1=%llx clamp=%llx cbp=0x%x\n", (unsigned long long)c.tex1, (unsigned long long)c.clamp, c.tex0.cbp);
+            }
+        }
+        return 0;
+    }
+
     int CmdBench(const char *path, uint32_t scale, int reps)
     {
         std::vector<uint8_t> vram;
@@ -559,6 +749,23 @@ int RunHwCommand(int argc, char **argv)
                         argc > 6 ? std::atoi(argv[6]) : 64, argc > 7 ? std::strtoull(argv[7], nullptr, 10) : 0);
     if (cmd == "hwdraws")
         return CmdDraws(argv[2], static_cast<uint32_t>(std::strtoul(argv[3], nullptr, 0)), argc > 4 ? std::atoi(argv[4]) : 20);
+    if (cmd == "pixeltrace" && argc > 6)
+        return CmdPixelTrace(argv[2], static_cast<uint32_t>(std::strtoul(argv[3], nullptr, 0)), static_cast<uint32_t>(std::strtoul(argv[4], nullptr, 0)),
+                             static_cast<uint32_t>(std::strtoul(argv[5], nullptr, 0)), static_cast<uint32_t>(std::strtoul(argv[6], nullptr, 0)),
+                             argc > 7 ? std::atoi(argv[7]) : 40);
+    if (cmd == "cpudump" && argc > 7)
+        return CmdCpuDump(argv[2], static_cast<uint32_t>(std::strtoul(argv[3], nullptr, 0)), static_cast<uint32_t>(std::strtoul(argv[4], nullptr, 0)),
+                          std::atoi(argv[5]), std::atoi(argv[6]), argv[7], argc > 8 ? std::atoi(argv[8]) : 1,
+                          argc > 9 ? std::strtoull(argv[9], nullptr, 0) : 0u);
+    if (cmd == "hwshot" && argc > 7)
+        return CmdHwShot(argv[2], static_cast<uint32_t>(std::atoi(argv[3])), static_cast<uint32_t>(std::strtoul(argv[4], nullptr, 0)),
+                         static_cast<uint32_t>(std::strtoul(argv[5], nullptr, 0)), static_cast<uint32_t>(std::strtoul(argv[6], nullptr, 0)), argv[7],
+                         argc > 8 ? std::strtoull(argv[8], nullptr, 10) : 0u);
+    if (cmd == "records" && argc > 4)
+        return CmdRecords(argv[2], std::strtoull(argv[3], nullptr, 10), std::strtoull(argv[4], nullptr, 10));
+    if (cmd == "touch" && argc > 3)
+        return CmdTouch(argv[2], static_cast<uint32_t>(std::strtoul(argv[3], nullptr, 0)), argc > 4 ? std::strtoull(argv[4], nullptr, 0) : 0u,
+                        argc > 5 ? std::strtoull(argv[5], nullptr, 0) : ~size_t{0});
     if (cmd == "hwprofile")
         return RunHwProfile(argv[2], argc > 3 ? std::atoi(argv[3]) : 1);
     if (cmd == "hwstats")

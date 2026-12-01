@@ -79,6 +79,9 @@ public:
     void WaitGpuIdle();
     // Tools: one-line statistics since creation.
     std::string StatsLine() const;
+    // Tools: a colour render target (base fbp, width fbw, psm) read back at the internal resolution
+    // (RGBA8, w x h texels) after loading its stale pages; false if there is no such target.
+    bool ReadSurfaceScaled(uint32_t fbp, uint32_t fbw, uint32_t psm, std::vector<uint8_t> &rgba, uint32_t &w, uint32_t &h);
 
     static constexpr uint32_t kPageCount = 512;
     static constexpr uint32_t kPageBytes = 8192;
@@ -162,6 +165,13 @@ private:
         PageSet span;   // pages of rows [0, usedRows)
         PageSet dirty;  // pages where this target is newer than the GPU copy of local memory
         PageSet stale;  // pages (within span) where the GPU copy is newer than this target
+        // Scale > 1: pages this target drew at the internal resolution whose texels only masked
+        // (bit-level FBMSK) draws of other targets changed since. A reload keeps each texel's own
+        // value in the channels the 1x data did not change (sub-pixel detail survives texture
+        // shuffles), and textures over them read the target instead of the 1x write-back.
+        // Cleared by unmasked draws of other targets and by CPU writes. Unused at scale 1.
+        PageSet detail;
+        PageSet maskedDirty; // dirty pages this target has changed only with bit-masked draws so far (scale > 1)
         int dx0 = 0, dy0 = 0, dx1 = -1, dy1 = -1; // dirty rectangle (1x), inclusive
         uint64_t lastUse = 0;
     };
@@ -189,7 +199,14 @@ private:
     Surface *GetSurfaceLocked(uint32_t base, uint32_t bw, uint8_t psm, bool depth, int rowsNeeded);
     void GrowSurfaceLocked(Surface &s, int rowsNeeded);
     void MakeCurrentLocked(Surface &s, const PageSet &pages);
-    void MarkWrittenLocked(Surface &s, const PageSet &pages, int x0, int y0, int x1, int y1);
+    // fullWrite: the draw may replace whole channels (no bit-level frame mask); other targets then
+    // reload these pages without keeping their sub-pixel detail.
+    void MarkWrittenLocked(Surface &s, const PageSet &pages, int x0, int y0, int x1, int y1, bool fullWrite);
+    // Sampled-only copy of a render target (same size/scale), for feedback reads and detail-keeping loads.
+    Surface *FeedbackLocked(Surface &rt);
+    // Scale > 1: a colour target whose texels hold the memory a texture of another layout reads
+    // (e.g. PSMT8 over a PSMCT32 frame), or null.
+    Surface *FindReinterpretSourceLocked(uint32_t tpsm, const PageSet &texPages);
     void WritebackLocked(Surface &s);
     void LoadLocked(Surface &s, const PageSet &pages);
     void UploadPagesLocked(const PageSet &pages);
@@ -208,6 +225,10 @@ private:
     uint32_t ClutSlotLocked();
     void LoadClutMirrorLocked(const GSTex0Reg &tex0, const GSTexClutReg &texclut);
     void BuildPresentFrameOnCpuLocked(const GSPresentationRequest &request, PresentationFrame &out);
+    // `shot` without CPUFRAME (GSPresentationRequest::capture): reads the displayed surface back from the GPU into `frame`.
+    bool ReadDisplayedSurfaceLocked(Surface &s, const GSFrameReg &src, uint32_t dw, uint32_t dh, PresentationFrame &frame);
+    // Shows a CPU-composed frame on the device window (no GPU render target behind the display).
+    void PresentCpuFrameLocked(const PresentationFrame &frame);
 
     Options m_options;
     mutable std::recursive_mutex m_mutex;
@@ -223,6 +244,10 @@ private:
     bool gpuActive() const { return m_device && !m_gpuDisabled; }
 
     std::unique_ptr<gs_rhi::GfxProgram> m_drawProgram;
+    // Scale > 1: the draw program with the scaled paths (GS_SCALED), used only by the draws that
+    // need them (point-sampled textured sprites, reinterpreted target sources): the larger shader
+    // costs GPU time on every pixel otherwise.
+    std::unique_ptr<gs_rhi::GfxProgram> m_drawProgramScaled;
     std::unique_ptr<gs_rhi::GfxProgram> m_writebackProgram;
     std::unique_ptr<gs_rhi::GfxProgram> m_loadColorProgram;
     std::unique_ptr<gs_rhi::GfxProgram> m_loadDepthProgram;
@@ -238,6 +263,20 @@ private:
     mutable PageSet m_cpuNewer; // CPU copy newer than the GPU copy
     mutable PageSet m_gpuNewer; // GPU copy newer than the CPU copy
     uint64_t m_useCounter = 0;
+
+    // Scale > 1: FindReinterpretSourceLocked runs for every textured primitive, and its inputs rarely
+    // change between them (a colour-matrix pass reads the same pages for hundreds of sprites).
+    // m_srcGen changes whenever the target list or a target's span, dirty or detail pages change.
+    uint64_t m_srcGen = 1;
+    uint64_t m_srcAnyGen = 0;
+    PageSet m_srcAny; // union of the targets' dirty | detail pages, as of m_srcAnyGen
+    struct ReinterpCache
+    {
+        uint64_t gen = 0;
+        uint32_t tpsm = 0;
+        PageSet pages;
+        Surface *result = nullptr;
+    } m_reinterpCache;
 
     // feedback copies (texture == current render target)
     std::unordered_map<uint64_t, std::unique_ptr<Surface>> m_feedback;
@@ -290,12 +329,13 @@ private:
         uint64_t gpuPrims = 0, cpuPrims = 0, skipped = 0, batches = 0, twoPass = 0;
         uint64_t writebacks = 0, loads = 0, uploadPages = 0, readbackPages = 0, readbacks = 0;
         uint64_t rtSampled = 0, vramSampled = 0, feedbackCopies = 0, surfacesCreated = 0;
-        uint64_t unsupportedBlend = 0, partialMask = 0, date = 0, pabe = 0;
+        uint64_t unsupportedBlend = 0, shaderBlend = 0, colorWrap = 0, partialMask = 0, date = 0, pabe = 0;
         uint64_t flushKey = 0, flushCoherence = 0;
         uint64_t skipWhy[8]{};
         uint64_t whyTarget = 0, whySource = 0, whyPipeline = 0, whyTex = 0, whyClut = 0, whyOther = 0;
         uint64_t cpuWhy[6]{}; // CPU fallback: prim type, frame psm, z psm, texture psm, bit mask, other
         uint64_t uploadBytes = 0, patchUploads = 0, clutNoReadback = 0, clutLoads = 0, clutSkipped = 0;
+        uint64_t rtReinterp = 0, detailLoads = 0; // scale > 1: other-layout reads of a target, loads keeping detail
     };
     mutable Stats m_stats{};
 };

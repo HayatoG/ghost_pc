@@ -32,8 +32,8 @@
 <text x="252.5" y="410.0" class="l" text-anchor="middle" >Menu de idioma</text>
 <rect x="550.5" y="374.7" width="64.0" height="13.3" rx="3" fill="#0072B2"><title>Antes (baseline congelado): 2,96 vsync/s</title></rect>
 <text x="582.5" y="368.7" class="v" text-anchor="middle" >2,96</text>
-<rect x="620.5" y="284.7" width="64.0" height="103.3" rx="3" fill="#E69F00"><title>Depois (GS hardware, final): 22,9 vsync/s</title></rect>
-<text x="652.5" y="278.7" class="v" text-anchor="middle" >22,9</text>
+<rect x="620.5" y="260.5" width="64.0" height="127.5" rx="3" fill="#E69F00"><title>Depois (GS hardware, final): 28,3 vsync/s</title></rect>
+<text x="652.5" y="254.5" class="v" text-anchor="middle" >28,3</text>
 <text x="617.5" y="410.0" class="l" text-anchor="middle" >Gameplay 3D</text>
 <line x1="70.0" x2="800.0" y1="163.0" y2="163.0" stroke="#D55E00" stroke-width="1.5" stroke-dasharray="6 4"/>
 <text x="800.0" y="158.0" class="s" text-anchor="end" >alvo 50 Hz</text>

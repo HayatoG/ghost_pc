@@ -44,3 +44,8 @@ Thumbs.db
 # --- Arte local do launcher (gerada/fornecida pelo usuario; nunca versionar) ---
 /artwork/
 /launcher.cfg
+
+# --- Memory cards (saves) e capturas locais ---
+/mc0/
+/mc1/
+/shots/

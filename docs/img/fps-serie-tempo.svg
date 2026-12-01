@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="464" viewBox="0 0 820 464" role="img" aria-labelledby="t d">
-<title id="t">vsync/s por segundo ao longo da corrida (relogio de parede)</title><desc id="d">Corrida inteira do pad script scene3d: logos, menu, abertura e gameplay 3D no fim.</desc>
+<title id="t">vsync/s por segundo ao longo da corrida (relogio de parede)</title><desc id="d">Corrida inteira do pad script regress_scene3d: logos, menu, abertura e gameplay 3D no fim.</desc>
 <style>
 .t{font:600 18px system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;fill:#57606a} .s{font:13px system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;fill:#6e7781}
 .l{font:13px system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;fill:#57606a} .v{font:600 13px system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;fill:#57606a}
@@ -9,7 +9,7 @@
 @media (prefers-color-scheme: dark){.t,.l,.v{fill:#c9d1d9} .s,.p{fill:#8b949e}}
 </style>
 <text x="20.0" y="28.0" class="t" text-anchor="start" >vsync/s por segundo ao longo da corrida (relogio de parede)</text>
-<text x="20.0" y="48.0" class="s" text-anchor="start" >Corrida inteira do pad script scene3d: logos, menu, abertura e gameplay 3D no fim.</text>
+<text x="20.0" y="48.0" class="s" text-anchor="start" >Corrida inteira do pad script regress_scene3d: logos, menu, abertura e gameplay 3D no fim.</text>
 <rect x="20.0" y="59.0" width="14" height="14" rx="3" fill="#0072B2"/>
 <text x="40.0" y="70.0" class="l" text-anchor="start" >Baseline (antes)</text>
 <rect x="161.2" y="59.0" width="14" height="14" rx="3" fill="#E69F00"/>

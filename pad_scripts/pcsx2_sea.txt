@@ -1,0 +1,90 @@
+# Referencia PCSX2 da agua do cais: boot como pcsx2_gameplay.txt ate a cena 3D, depois gira a camera
+# (analogico direito -> H=72, esquerdo para frente -> I=73 no PCSX2.ini local) e captura cada angulo.
+5 key 88
+10 key 88
+15 key 88
+20 key 88
+25 key 88
+30 key 88
+30 key 13
+35 key 88
+40 key 88
+45 key 88
+50 key 88
+55 key 88
+60 key 88
+60 key 13
+65 key 88
+70 key 88
+75 key 88
+80 key 88
+85 key 88
+90 key 88
+90 key 13
+95 key 88
+100 key 88
+105 key 88
+110 key 88
+115 key 88
+120 key 88
+120 key 13
+125 key 88
+130 key 88
+135 key 88
+140 key 88
+145 key 88
+150 key 88
+150 key 13
+155 key 88
+160 key 88
+165 key 88
+170 key 88
+175 key 88
+180 key 88
+180 key 13
+185 key 88
+190 key 88
+195 key 88
+200 key 88
+205 hold 72 350
+207 shot s01
+209 hold 72 350
+211 shot s02
+213 hold 72 350
+215 shot s03
+217 hold 72 350
+219 shot s04
+221 hold 72 350
+223 shot s05
+225 hold 72 350
+227 shot s06
+229 hold 72 350
+231 shot s07
+233 hold 72 350
+235 shot s08
+237 hold 72 350
+239 shot s09
+241 hold 72 350
+243 shot s10
+245 hold 72 350
+247 shot s11
+249 hold 72 350
+251 shot s12
+253 hold 73 2500
+257 hold 72 450
+259 shot s13
+261 hold 72 450
+263 shot s14
+265 hold 72 450
+267 shot s15
+269 hold 72 450
+271 shot s16
+273 hold 72 450
+275 shot s17
+277 hold 72 450
+279 shot s18
+281 hold 72 450
+283 shot s19
+285 hold 72 450
+287 shot s20
+289 quit

@@ -68,7 +68,10 @@ comecasse num tag. O hardware continua o tag no pacote seguinte (por caminho PAT
 Implementei o parser com estado por caminho (`GifStreamState`, caminho vindo de `GifArbiter::currentPath()`, thread_local; XGKICK do VU1
 entra direto como PATH1). **E uma mudanca intencional de comportamento: muda o que e desenhado na gameplay** (a regressao `scene3d`
 passou a diferir do baseline a partir de q07564 com ele ligado; desligado, `scene3d` volta a ser byte-identico: `regress.ps1 -Scenario
-scene3d` = OK, 6/6, as 23:01). Por isso fica **desligado por padrao**; ligar com `PS2X_GS_GIF_STATE=1` ate validar contra o PCSX2.
+scene3d` = OK, 6/6, as 23:01). Por isso ficou **desligado por padrao** ate validar contra o PCSX2.
+
+**Atualizacao 01/12/2026:** a imagem quebrava porque o VIF1 inventava uma tag IMAGE para continuar `DIRECT`s; corrigido no VIF1
+(`docs/visual-glitches.md`, agua do cais), o parser com estado virou o **padrao** e bate com o PCSX2. `PS2X_GS_GIF_STATE=0` volta ao antigo.
 O menu nao muda em nenhum dos modos.
 
 ## 5. `launcher.cfg` sobrescreve `PS2X_GS`

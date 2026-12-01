@@ -67,7 +67,10 @@ reinterpretação de forma geral, com um write-back por troca de dono, sem readb
 - **Blend**: `(A-B)*C>>7 + D` vira `Cs*fs + Cd*fd`. O shader pré-multiplica o termo de Cs (com As ou FIX) e o blender faz o
   termo de Cd com `SRC1_ALPHA` (dual source = As/128), `BLEND_FACTOR` (FIX/128) ou `DEST_ALPHA`; sinais negativos viram
   `SUBTRACT`/`REV_SUBTRACT`. `Cs*Ad` (0x58, comum neste jogo) usa `DEST_ALPHA` como fator de origem e o shader escala Cs por
-  255/128 (o alvo guarda a/255). CT24: Ad = 0x80. Aproximados (contados em `approx_blend`): `Cd*(1+C)` e Ad do lado de Cd.
+  255/128 (o alvo guarda a/255). CT24: Ad = 0x80. Sem forma exata na mistura fixa (`Cd*(1+C)`, Ad do lado de Cd, ex.: `0x99`
+  = `Cd*Ad`): desde 01/12 o shader faz a conta inteira (`F_SHBLEND`, contado em `shader_blend`) a partir de uma cópia do alvo na
+  caixa da primitiva, com a mistura fixa desligada; só quando o t0 já está ocupado (textura de alvo ou máscara de bits) continua
+  aproximado (`approx_blend`).
 - **Alpha test**: `KEEP` = `discard`; `FB_ONLY`/`ZB_ONLY`/`RGB_ONLY` = dois passes no mesmo lote (aprovados com tudo;
   reprovados com máscara de cor/Z do AFAIL), como no PCSX2. `ATST=NEVER` vira só o ramo de falha.
 - **Z**: D32F com `z·2⁻²⁴` (exato para Z16/Z24; Z32 com `2⁻³²`, com perda acima de 2²⁴); `ZTST` → `GREATER_EQUAL`/`GREATER`.
@@ -75,7 +78,8 @@ reinterpretação de forma geral, com um write-back por troca de dono, sem readb
   é feita no shader: cópia do alvo na caixa da primitiva (superfície de feedback), lida em `SV_Position`, e
   `(src & ~m) | (dst & m)` (flag `F_DSTMASK`, máscara em `gSrc.y`). Com blend, ou com a textura vindo de outro alvo (t0
   ocupado), continua na CPU (contado em `cpu_why bitmask`).
-- Não emulados ainda (contados): DATE, PABE, COLCLAMP=0 (wrap), dither.
+- `COLCLAMP=0` (wrap) com blend: mistura no shader com `& 255` (contado em `color_wrap`; 0 neste jogo).
+- Não emulados ainda (contados): DATE, PABE, dither.
 
 ### 2.3 Resolução interna escalável
 
@@ -88,9 +92,18 @@ continuam corretos porque todas as coordenadas do guest são de 1x e só o raste
 ### 2.4 Apresentação
 
 `Present` escolhe o buffer como a CPU no caso comum (circuito 1/2, `preferredSource`), carrega páginas `stale` dele e faz o
-blit do alvo **direto da GPU** para a janela (sem readback). O quadro devolvido ao host é um 64×64 preto (a janela do host fica
-viva) salvo com `PS2X_GS_HW_CPUFRAME=N`. Slot de passe final: `GfxDevice::SetPresentFilter` (HLSL com
+blit do alvo **direto da GPU** para a janela (sem readback). Sem alvo de GPU para o buffer exibido, o quadro composto na
+CPU é enviado para a mesma janela. O quadro devolvido ao host é um 64×64 preto (em linhas de 640 pixels, o layout que o host
+espera), salvo com `PS2X_GS_HW_CPUFRAME=N` ou num `shot` (desde 01/12: `GSPresentationRequest::capture` faz o `Present` ler a
+superfície exibida da GPU, sem sincronizar a memória local). Slot de passe final: `GfxDevice::SetPresentFilter` (HLSL com
 `PresentFilterMain(PresentFilterIn)`), usado pelo filtro CRT (`shaders/gs_postfx_crt.hlsl`, `ps2_postfx::computeCrtParams`).
+
+**Janela única** (`ps2_host_window.h`, 30/11/2026): a janela D3D11 é a única visível. A janela do host (raylib) é escondida,
+o teclado da janela do jogo alimenta o pad (`ps2_pad.cpp`) e fechá-la encerra o jogo. `PS2X_HOST_WINDOW=1` mantém as duas.
+Antes disso a janela do host aparecia **magenta** (o quadro 64×64 empacotado falhava na cópia, que exige linhas de 640), só
+ela recebia o teclado e fechar a janela do jogo apenas a escondia. Se o caminho de GPU for desativado, a janela do host volta.
+Conferido com um teste manual: uma janela visível, X/Enter/seta chegando ao pad, saída com código 0 ao fechar. O backend
+`d3d11` (estágio anterior) não mudou.
 
 ## 3. Interface RHI para D3D12/Vulkan
 
@@ -147,8 +160,10 @@ Máquina: RTX 2060 (6 GiB), outros agentes rodando ao mesmo tempo (números abso
 Diferença visível restante: o **brilho do holofote** (cadeia de glow 0x172 → 0x180 → 0x188…0x1AE, sprites de 64×64 que se
 realimentam: o mesmo alvo é textura e destino com deslocamento de meio texel e blend aditivo). A CPU de referência lê, dentro do
 mesmo sprite, texels que ela própria acabou de escrever (efeito do cache de página de textura do `GSCpuBackend`); o hardware lê a
-cópia de feedback do início da primitiva, então o glow sai mais fraco. Não é óbvio qual dos dois é o comportamento do GS real
-(o GS também tem cache de textura); fica como pendência. O resto (cena, personagem, HUD) bate com ±1–3 nos canais.
+cópia de feedback do início da primitiva, então o glow sai mais fraco. Essa explicação estava **errada** (01/12/2026): a causa era
+a mistura `ALPHA 0x99` (`Cd*Ad/128`) nos alvos 0x1A0…0x1AE, aproximada pela mistura fixa do D3D, que só tem `a/255` (fator até
+1,0; no GS vai até ~2,0). Com a mistura no shader (seção 2.2) essas superfícies batem com a CPU (~56 dB, erro máximo 6) e o halo
+fica próximo do PCSX2 com renderizador de software (`docs/visual-glitches.md`). O resto (cena, personagem, HUD) bate com ±1–3 nos canais.
 
 Tempo do GS no replay (`hwbench`, inclui esperar a GPU no fim) contra o rasterizador de CPU atual (`bench new`), mesma gravação:
 | Gravação | CPU (`GSCpuBackend`) | HW x1 | HW x4 |
@@ -390,3 +405,29 @@ memória local na GPU (write-back por compute), herdada do backend ROV.
 8. Back-ends D3D12/Vulkan da `gs_rhi_hw.h` (seção 3) e substituição de texturas por hash (o caminho de textura passa por um ponto
    único — `FetchTexel`/página da cópia GPU — onde um cache por conteúdo pode ser inserido).
 9. Rodar `explore2` e as outras regressões com `PS2X_GS=hw` antes de torná-lo padrão.
+
+## 9. Upscaling: leitura de alvos na resolução interna (01/12)
+
+Com `PS2X_GS_SCALE` > 1 o detalhe se perdia quando o jogo lia um alvo como textura (pós-processamento e a cópia
+`0xA0` -> `0x000` para a exibição): a leitura voltava à memória local em 1x. Agora, só em escala > 1:
+
+- a escolha do alvo usa os texels realmente cobertos pelo sprite (sem a margem de 1 texel), então a cópia para a
+  exibição encontra o alvo;
+- uma textura com outro layout sobre um alvo de cor (PSMT8 lendo bytes de um quadro PSMCT32, vista PSMCT16) lê o alvo
+  pelo endereço (tabelas de swizzle inversas), na resolução interna;
+- sprites com amostragem por ponto tomam o UV no centro do pixel 1x e somam a posição do subpixel;
+- a recarga de uma página que o alvo já tinha preserva o detalhe nos canais que não mudaram.
+
+Os shaders desses caminhos só são compilados em escala > 1 (`GS_SCALED`). Diagnóstico:
+`PS2X_GS_HW_SHOT_FULLRES=<dir>` salva as capturas na resolução interna.
+
+Medido com `gsreplay hwcompare <rec> <escala>` (PSNR do quadro exibido, `fbp` 0x000, contra a CPU em 1x):
+
+| Gravação | 2x antes | 2x depois | 4x antes | 4x depois |
+|---|---|---|---|---|
+| `scene3d_7628_new` | 28,11 | 31,04 | 26,51 | 28,85 |
+| `scene3d_7570` | 31,83 | 36,33 | 30,62 | 34,08 |
+| `sea_9000` (1º present) | 27,09 | 30,31 | 25,66 | 28,45 |
+
+Em 1x as três gravações dão as mesmas linhas por buffer que o binário anterior (`gsreplay_base.exe`). Pendente:
+avaliação visual no jogo em 2x e 4x e custo de desempenho por escala. **[NÃO MEDIDO]**

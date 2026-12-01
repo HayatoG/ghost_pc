@@ -14,24 +14,39 @@ Complementa `../../docs/ARCHITECTURE.md` (base genérica). Aqui só o que é esp
 | caminho | o que guarda |
 |---|---|
 | `game.toml` | serial, região, hash do ELF, lista de extração, executável e ambiente de execução |
-| `patches/` | `ps2xRuntime-modified.patch` + cópias dos arquivos novos do runtime (pad virtual, estatísticas de frame, relógio de vídeo, estatísticas de IRQ, profiler, `ghost_overrides.cpp`, teste do pad) |
-| `pad_scripts/` | scripts de gamepad virtual: `smoke`, `explore`, `explore2`, `nav`, `input_test`, `hold_test`, `peek_test`, `bench_menu`, `boot_to_menu` |
-| `docs/` | `iop-modules`, `iop-boot`, `fpk-format`, `v3a-zim-format`, `game-research`, `dma-irq-analysis`, `research-dma-irq`, `gs-optimization`, `ps2recomp-spike`, tabelas de símbolos (`symbols*.csv`) |
+| `recomp/ghost.toml` | configuração do `ps2_recomp`: caminhos relativos, `guest_prefixes`, stubs por endereço |
+| `patches/` | `ps2xRuntime-modified.patch` + arquivos novos, sobre um commit fixo (`patches/README.md`) |
+| `pad_scripts/` | scripts de gamepad virtual (boot, menu, vídeo, cena 3D, regressão) |
+| `docs/` | RE (`iop-*`, `fpk-format`, `v3a-zim-format`, `game-research`, `dma-irq-analysis`, `symbols*.csv`) e desempenho (`gs-*`, `vu1-*`, `threading-design`, `pcsx2-comparison`, `relatorio-performance`) |
+| `tools/` | relatório (`make_report.ps1`), regressão visual (`regress.ps1`), `sync_patches.ps1`, replay do GS |
 | `work/` | **não versionado**: arquivos extraídos, projeto Ghidra, C++ gerado, árvore de build, imagens de referência |
 
 ## Particularidades do jogo no runtime
 - **Pad:** só aceita DualShock analógico (id `0x73`); `scePadInfoMode` precisa anunciá-lo.
 - **DMA:** depende do latch de conclusão do DMAC (aviso antes do handler registrado).
-- **Overrides** (`patches/ps2xRuntime/src/ghost_overrides.cpp`), registrados para
+- **Overrides** (`patches/ps2xRuntime/src/lib/ghost_overrides.cpp`), registrados para
   `ghost_in_the_shell_sac_pal` / `SLES_530.20`: `fioInit` e `fioIoctl` retornam 0;
   `_sceCdSCmd` e `_sceCdNCmd` retornam 1 (endereços no próprio arquivo).
+- **Funções do SDK no código do jogo:** `guest_prefixes` no `ghost.toml` faz `sceVu0*` e a
+  matemática (`cos`, `sin`, `__ieee754_*`…) rodarem do ELF em vez de stubs do runtime.
 - **Funções só alcançadas por ponteiro** (tabelas de dispatch) não eram vistas pelo Ghidra; a
   varredura de ponteiros (`tools/ghidra/CreateFunctionsFromPointers.java`, via
   `recomp_cycle.ps1 -PointerScan`) acrescentou 349 funções e eliminou as paradas por "alvo ausente".
-- **Vídeos:** o jogo procura `MOV*.BIN` no disco; eles são extraídos para `work/` para a busca de
-  arquivos funcionar. A reprodução (FMV) não foi tratada.
+- **Vídeos:** o jogo lê `MOV*.BIN` do disco; eles são extraídos para `work/`. O vídeo de abertura
+  toca pelo HLE de MPEG do runtime (FFmpeg); o heap do IOP precisou começar em `0xA0000`
+  (`handoff-2026-11-04.md`).
+- **IOP:** os 9 IRX reais são carregados pelo `ps2xIOP` na ordem do jogo; roda na thread do jogo
+  (`iop-scheduler-opt.md`, `iop-thread-design.md`).
 
-## Estado (resumo; números em `ps2recomp-spike.md` e `gs-optimization.md`)
-Chega à tela de título e à abertura com o pad virtual. Desempenho medido pelo relógio do jogo
-contra 50 Hz: menu ~69–81%, abertura hexagonal ~46%. Gargalo: rasterizador GS por software.
-Áudio, FMV e memory card: não tratados.
+## Semântica do R5900/VU corrigida por causa deste jogo
+Erros do recompilador/runtime que quebravam a cena 3D, hoje no patch: escrita em `vf0` ignorada,
+instruções MMI, `MAX`/`MINI` do VU1 sobre bits crus, UNPACK do VIF0 e origem de DMA em memória de
+VU. Funções do jogo que expuseram os erros: `FUN_001ab924`, `FUN_001abfb4`, `FUN_001ac594` e
+`FUN_001acb38` copiam a saída do VU0 de `0x110049E0` por DMA; o filtro `FUN_0014f03c` usa `PMULTH`
+(via `FUN_00148238`); `FUN_001ac828` e família enviam UNPACK V3-16 mascarado e V4-8 pelo VIF0.
+
+## Estado (resumo; números em `relatorio-performance.md`)
+Passa por menu, vídeo de abertura, título e cutscenes com legenda, e renderiza a primeira cena 3D
+(04/11). Na gameplay 3D: 28,3 vsync/s contra 50 (05/11, GS por hardware); o gargalo é a thread do
+jogo (VU1, código guest e VU0, runtime do EE). Som ausente; memory card não testado; texto e
+retrato da caixa de diálogo não apareciam em 04/11.

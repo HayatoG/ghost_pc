@@ -1,7 +1,9 @@
 #include "runtime/gs/gs_hw_backend.h"
 
+#include "runtime/gs/gs_sprite_uv.h"
 #include "runtime/gs/ps2_gs_common.h"
 #include "runtime/gs/ps2_gs_memory.h"
+#include "ps2_host_window.h"
 #include "gs_hw_shaders.h"
 #if defined(PS2X_HW_POSTFX)
 #include "ps2_postfx_crt.h"
@@ -11,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <functional>
@@ -28,17 +31,51 @@
 namespace
 {
     constexpr uint32_t kVramBytes = 4u * 1024u * 1024u;
+    // Layout of a PresentationFrame handed to the host: rows of kHostFrameWidth RGBA8 pixels.
+    constexpr uint32_t kHostFrameWidth = 640u;
+    constexpr uint32_t kHostFrameHeight = 512u;
+    constexpr uint32_t kPlaceholderSize = 64u; // GPU-only presents hand the host a small black frame
     constexpr uint32_t kSurfaceRows = 1024u;      // 1x rows allocated per render target
     constexpr uint32_t kClutSlots = 4096u;        // 512 x u16 each
     constexpr uint32_t kClutSlotWords = 256u;
-    constexpr uint32_t kSwizzleEntries = 45056u;
+    // In-page address tables of the 8 families (45056 entries), then the inverse tables (in-page
+    // address -> x | y << 8) of PSMCT32 (2048), PSMCT16 (4096) and PSMCT16S (4096): kInvOffset in gs_hw_shaders.h.
+    constexpr uint32_t kForwardSwizzleEntries = 45056u;
+    constexpr uint32_t kSwizzleEntries = kForwardSwizzleEntries + 2048u + 4096u + 4096u;
     constexpr size_t kMaxBatchVertices = 6u * 65536u;
 
     // Draw flags (F_* in gs_hw_shaders.h)
     constexpr uint32_t F_TME = 0x001u, F_STQ = 0x002u, F_UVROUND = 0x004u, F_UVTRUNC = 0x008u, F_LINEAR = 0x010u,
-                       F_FGE = 0x020u, F_SRCSURF = 0x040u, F_BLEND = 0x080u, F_FBA = 0x100u, F_DSTMASK = 0x400u;
+                       F_FGE = 0x020u, F_SRCSURF = 0x040u, F_BLEND = 0x080u, F_FBA = 0x100u, F_DSTMASK = 0x400u,
+                       F_SHBLEND = 0x800u, F_SRCREINT = 0x1000u, F_SPRITE = 0x2000u;
+
+    // Constants of the CRT presentation filter for a source rectangle inside a texture; empty = no filter.
+    gs_rhi::GfxDevice::FilterConstantsFn PresentFilter([[maybe_unused]] uint32_t srcWidth, [[maybe_unused]] uint32_t srcHeight,
+                                                       [[maybe_unused]] uint32_t texWidth, [[maybe_unused]] uint32_t texHeight)
+    {
+#if defined(PS2X_HW_POSTFX)
+        static const ps2_postfx::CrtConfig crt = ps2_postfx::crtConfigFromEnv();
+        static const auto start = std::chrono::steady_clock::now();
+        if (crt.enabled)
+        {
+            const float seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+            return [=](uint32_t outWidth, uint32_t outHeight, std::vector<uint8_t> &out)
+            {
+                const ps2_postfx::CrtShaderParams p = ps2_postfx::computeCrtParams(
+                    crt, static_cast<float>(srcWidth), static_cast<float>(srcHeight), static_cast<float>(texWidth),
+                    static_cast<float>(texHeight), static_cast<float>(outWidth), static_cast<float>(outHeight), seconds);
+                out.resize(sizeof(p));
+                std::memcpy(out.data(), &p, sizeof(p));
+            };
+        }
+#endif
+        return {};
+    }
 
     // Pipeline key: blend enable 1 | src 3 | dst 3 | op 2 | mask 4 | depth test 1 | cmp 2 | depth write 1 | has depth 1 | has color 1
+    // | scaled program 1 (kPipelineScaled, added by the caller)
+    constexpr uint32_t kPipelineScaled = 1u << 19;
+
     uint32_t PipelineKey(const gs_rhi::BlendDesc &b, const gs_rhi::DepthDesc &d, bool hasDepth, bool hasColor)
     {
         return (b.enable ? 1u : 0u) | (static_cast<uint32_t>(b.src) << 1) | (static_cast<uint32_t>(b.dst) << 4) |
@@ -211,7 +248,46 @@ namespace
                 out[f.offset + i] = static_cast<uint16_t>(addr[i]);
             }
         }
+        // Inverse tables of the frame formats a texture of another layout can be read from (scale > 1).
+        struct Inverse { uint32_t forwardOffset, pw, ph, offset; };
+        const Inverse inv[3] = {{0u, 64u, 32u, kForwardSwizzleEntries},
+                                {4096u, 64u, 64u, kForwardSwizzleEntries + 2048u},
+                                {8192u, 64u, 64u, kForwardSwizzleEntries + 2048u + 4096u}};
+        for (const Inverse &v : inv)
+        {
+            std::vector<uint8_t> seen(v.pw * v.ph, 0u);
+            for (uint32_t y = 0; y < v.ph; ++y)
+                for (uint32_t x = 0; x < v.pw; ++x)
+                {
+                    const uint32_t a = out[v.forwardOffset + y * v.pw + x];
+                    if (a >= v.pw * v.ph || seen[a]++)
+                        return false; // not a permutation
+                    out[v.offset + a] = static_cast<uint16_t>(x | (y << 8));
+                }
+        }
         return true;
+    }
+
+    // Rows [y0, y1) (1x) holding `pages` of a frame buffer (base, bw, psm), clipped to `rows`.
+    bool PageRowRange(uint32_t base, uint32_t bw, uint32_t psm, uint32_t rows, const GSHwBackend::PageSet &pages, uint32_t &y0, uint32_t &y1)
+    {
+        uint32_t pws = 0, phs = 0;
+        if (!PageShift(psm, pws, phs))
+            return false;
+        const uint32_t perRow = std::max<uint32_t>((std::max<uint32_t>(bw, 1u) * 64u) >> pws, 1u);
+        const uint32_t first = base >> 5;
+        uint32_t lo = ~0u, hi = 0u;
+        pages.forEach([&](uint32_t p)
+                      {
+                          const uint32_t rel = (p - first) & (GSHwBackend::kPageCount - 1u);
+                          // a base inside a page spills into the next one: count the previous page row too
+                          const uint32_t r0 = ((base & 31u) != 0u && rel != 0u) ? (rel - 1u) / perRow : rel / perRow;
+                          lo = std::min(lo, r0 << phs);
+                          hi = std::max(hi, ((rel / perRow) + 1u) << phs);
+                      });
+        y0 = lo;
+        y1 = std::min(hi, rows);
+        return lo != ~0u && y1 > y0;
     }
 
     uint32_t PackRgba(const GSVertex &v)
@@ -237,6 +313,7 @@ namespace
         uint32_t r[4];   // rect
         float z[4];      // zscale, 1/zscale, viewport w, h (1x)
         uint32_t m[16];  // page mask
+        uint32_t mm[16]; // load: pages merged with the target's previous texels (GSHwBackend::Surface::detail)
     };
 
     void FillMask(const GSHwBackend::PageSet &pages, uint32_t *m)
@@ -629,6 +706,8 @@ GSHwBackend::GSHwBackend(Options options) : m_options(options)
 GSHwBackend::~GSHwBackend()
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    if (m_device)
+        ps2_host_window::setBackendOwnsOutput(false);
     std::cout << "[gs-hw] summary " << StatsLine() << std::endl;
     m_vertices.clear();
 }
@@ -641,11 +720,12 @@ std::string GSHwBackend::StatsLine() const
       << " batches=" << s.batches << " two_pass=" << s.twoPass << " surfaces=" << m_surfaces.size() << " created=" << s.surfacesCreated
       << " writebacks=" << s.writebacks << " loads=" << s.loads << " upload_pages=" << s.uploadPages << " readbacks=" << s.readbacks
       << " readback_pages=" << s.readbackPages << " tex_rt=" << s.rtSampled << " tex_vram=" << s.vramSampled
-      << " feedback=" << s.feedbackCopies << " approx_blend=" << s.unsupportedBlend << " partial_mask=" << s.partialMask
+      << " feedback=" << s.feedbackCopies << " approx_blend=" << s.unsupportedBlend << " shader_blend=" << s.shaderBlend << " color_wrap=" << s.colorWrap << " partial_mask=" << s.partialMask
       << " date=" << s.date << " pabe=" << s.pabe << " flush_key=" << s.flushKey << " (target=" << s.whyTarget << " src=" << s.whySource << " pso=" << s.whyPipeline
       << " tex=" << s.whyTex << " tex1=" << s.whyClut << " other=" << s.whyOther << ")" << " flush_coh=" << s.flushCoherence
       << " cpu_why=(prim=" << s.cpuWhy[0] << " fpsm=" << s.cpuWhy[1] << " zpsm=" << s.cpuWhy[2] << " tpsm=" << s.cpuWhy[3]
-      << " bitmask=" << s.cpuWhy[4] << ") upload_mb=" << (s.uploadBytes >> 20) << " patch_uploads=" << s.patchUploads << " clut_no_readback=" << s.clutNoReadback << " clut_loads=" << s.clutLoads << " clut_skipped=" << s.clutSkipped;
+      << " bitmask=" << s.cpuWhy[4] << ") upload_mb=" << (s.uploadBytes >> 20) << " patch_uploads=" << s.patchUploads << " clut_no_readback=" << s.clutNoReadback << " clut_loads=" << s.clutLoads << " clut_skipped=" << s.clutSkipped
+      << " tex_rt_reinterp=" << s.rtReinterp << " detail_loads=" << s.detailLoads;
     if (m_device)
     {
         const gs_rhi::GfxStats &g = m_device->Stats();
@@ -677,6 +757,7 @@ void GSHwBackend::Reset()
     EndPassLocked();
     m_surfaces.clear();
     m_feedback.clear();
+    ++m_srcGen;
     m_owner.fill(nullptr);
     m_gpuNewer.clear();
     m_cpuNewer.setAll();
@@ -707,6 +788,7 @@ bool GSHwBackend::RestoreRecordedState(std::FILE *file)
     m_cpuNewer.setAll();
     m_gpuNewer.clear();
     m_surfaces.clear();
+    ++m_srcGen;
     m_owner.fill(nullptr);
     m_transfer = {};
     return ok;
@@ -717,6 +799,7 @@ void GSHwBackend::DisableGpuLocked(const std::string &reason)
     if (!m_gpuDisabled)
         std::cerr << "[gs-hw] GPU path disabled: " << reason << " (everything stays on the CPU rasterizer)" << std::endl;
     m_gpuDisabled = true;
+    ps2_host_window::setBackendOwnsOutput(false); // the host window shows the CPU frames again
 }
 
 bool GSHwBackend::EnsureDeviceLocked()
@@ -727,6 +810,7 @@ bool GSHwBackend::EnsureDeviceLocked()
     gs_rhi::GfxDeviceConfig cfg{};
     cfg.headless = m_options.headless;
     cfg.showWindow = m_options.showWindow;
+    cfg.primaryWindow = !m_options.headless && m_options.showWindow;
     cfg.vsync = m_options.vsync;
     cfg.debugLayer = m_options.debugLayer;
     cfg.linearPresent = m_options.linearPresent;
@@ -772,14 +856,21 @@ bool GSHwBackend::EnsureDeviceLocked()
 #endif
     std::cout << "[gs-hw] api=" << info.api << " adapter=\"" << info.description << "\" feature_level=" << info.featureLevel
               << " scale=" << m_options.scale << " headless=" << (m_options.headless ? 1 : 0) << std::endl;
+    ps2_host_window::setBackendOwnsOutput(cfg.primaryWindow);
     return true;
 }
 
 bool GSHwBackend::InitGpuLocked(std::string &error)
 {
     using namespace gs_rhi;
-    const std::string drawSource = std::string(gs_hw_shaders::kCommonHlsl) + gs_hw_shaders::kDrawHlsl;
-    const std::string xferSource = std::string(gs_hw_shaders::kCommonHlsl) + gs_hw_shaders::kTransferHlsl;
+    // The scaled paths (GS_SCALED in gs_hw_shaders.h) are compiled only at scale > 1: the transfer
+    // program gets them, the draw program has a second variant (m_drawProgramScaled). Scale 1 keeps
+    // the plain programs.
+    const bool scaled = m_options.scale > 1u;
+    const std::string plain = "#define GS_SCALED 0\n", withScaled = "#define GS_SCALED 1\n";
+    const std::string drawSource = plain + gs_hw_shaders::kCommonHlsl + gs_hw_shaders::kDrawHlsl;
+    const std::string drawScaledSource = withScaled + gs_hw_shaders::kCommonHlsl + gs_hw_shaders::kDrawHlsl;
+    const std::string xferSource = (scaled ? withScaled : plain) + gs_hw_shaders::kCommonHlsl + gs_hw_shaders::kTransferHlsl;
     ProgramDesc pd{};
     pd.source = drawSource.c_str();
     pd.name = "gs_hw_draw.hlsl";
@@ -796,6 +887,14 @@ bool GSHwBackend::InitGpuLocked(std::string &error)
     m_drawProgram = m_device->CreateProgram(pd, layout, sizeof(HwVertex), error);
     if (!m_drawProgram)
         return false;
+    if (scaled)
+    {
+        pd.source = drawScaledSource.c_str();
+        pd.name = "gs_hw_draw_scaled.hlsl";
+        m_drawProgramScaled = m_device->CreateProgram(pd, layout, sizeof(HwVertex), error);
+        if (!m_drawProgramScaled)
+            return false;
+    }
 
     ProgramDesc xd{};
     xd.source = xferSource.c_str();
@@ -845,7 +944,7 @@ gs_rhi::Pipeline *GSHwBackend::PipelineLocked(uint32_t key)
     if (it != m_pipelines.end())
         return it->second.get();
     gs_rhi::PipelineDesc pd{};
-    pd.program = m_drawProgram.get();
+    pd.program = (key & kPipelineScaled) != 0u && m_drawProgramScaled ? m_drawProgramScaled.get() : m_drawProgram.get();
     DecodePipelineKey(key, pd);
     auto p = m_device->CreatePipeline(pd);
     gs_rhi::Pipeline *raw = p.get();
@@ -896,6 +995,7 @@ GSHwBackend::Surface *GSHwBackend::GetSurfaceLocked(uint32_t base, uint32_t bw, 
             return nullptr;
         ++m_stats.surfacesCreated;
         m_surfaces.push_back(std::move(ns));
+        ++m_srcGen;
         s = m_surfaces.back().get();
     }
     s->lastUse = ++m_useCounter;
@@ -915,6 +1015,7 @@ void GSHwBackend::GrowSurfaceLocked(Surface &s, int rowsNeeded)
     s.stale |= added; // no data yet for the new rows: load them from local memory before use
     s.span = span;
     s.usedRows = rows;
+    ++m_srcGen;
 }
 
 void GSHwBackend::EndPassLocked()
@@ -987,6 +1088,8 @@ void GSHwBackend::WritebackLocked(Surface &s)
         if (t.get() != &s && t->span.intersects(pages))
             t->stale |= pages & t->span;
     s.dirty.clear();
+    s.maskedDirty.clear();
+    ++m_srcGen;
     s.dx0 = s.dy0 = 0;
     s.dx1 = s.dy1 = -1;
 }
@@ -1012,10 +1115,18 @@ void GSHwBackend::LoadLocked(Surface &s, const PageSet &pages)
     c.a[1] = s.bw;
     c.a[2] = s.psm;
     c.a[3] = m_options.scale;
+    // only the rows of the pages being loaded (the dispatch used to cover the whole target: at
+    // scale 4 that is ~4.6M threads for one stale 8 KiB page)
+    uint32_t ly0 = 0, ly1 = s.usedRows;
+    if (!PageRowRange(s.base, s.bw, s.psm, s.usedRows, todo, ly0, ly1))
+    {
+        ly0 = 0;
+        ly1 = s.usedRows;
+    }
     c.r[0] = 0;
-    c.r[1] = 0;
+    c.r[1] = ly0;
     c.r[2] = s.width;
-    c.r[3] = s.usedRows;
+    c.r[3] = ly1 - ly0;
     c.z[0] = ZScale(s.psm);
     c.z[1] = 1.0f / c.z[0];
     c.z[2] = static_cast<float>(s.width);
@@ -1041,10 +1152,124 @@ void GSHwBackend::LoadLocked(Surface &s, const PageSet &pages)
         b.resources[3].buffer = m_swizzleBuffer.get();
         b.storageSurfaces[1] = s.tex.get();
         const uint32_t sc = m_options.scale;
+        // Scale > 1: pages whose texels are an older version of this memory keep their sub-pixel
+        // detail in the channels the 1x data left unchanged (CSLoadColor); the shader reads the old
+        // texels from a copy (a texture cannot be read and written as a typed UAV in D3D11).
+        const PageSet merge = sc > 1u ? (todo & s.detail) : PageSet{};
+        uint32_t y0 = 0, y1 = 0;
+        if (merge.any() && PageRowRange(s.base, s.bw, s.psm, s.usedRows, merge, y0, y1))
+        {
+            Surface *fb = FeedbackLocked(s);
+            if (fb && fb->tex)
+            {
+                if (m_key.source == fb)
+                    FlushBatchLocked();
+                const gs_rhi::Rect r{0u, y0 * sc, s.width * sc, (y1 - y0) * sc};
+                m_device->CopySurface(*fb->tex, r.x, r.y, *s.tex, r);
+                b.resources[0].surface = fb->tex.get();
+                FillMask(merge, c.mm);
+                ++m_stats.detailLoads;
+            }
+        }
         m_device->Dispatch(*m_loadColorProgram, b, &c, sizeof(c), (c.r[2] * sc + 7u) / 8u, (c.r[3] * sc + 7u) / 8u, 1u);
     }
     ++m_stats.loads;
+    static const bool traceLoads = std::getenv("PS2X_GS_HW_TRACE_LOADS") != nullptr; // tools: one line per load
+    if (traceLoads)
+    {
+        uint32_t n = 0;
+        todo.forEach([&](uint32_t) { ++n; });
+        std::printf("[load] base=0x%x bw=%u psm=%u depth=%d pages=%u rows=%u\n", s.base, s.bw, s.psm, s.depth ? 1 : 0, n, s.usedRows);
+    }
+    // (merged pages stay in `detail`; the others now hold the 1x data replicated, nothing to keep)
     s.stale.remove(todo);
+}
+
+GSHwBackend::Surface *GSHwBackend::FeedbackLocked(Surface &rt)
+{
+    const uint64_t fk = (static_cast<uint64_t>(rt.base) << 32) | (static_cast<uint64_t>(rt.bw) << 8) | rt.psm;
+    auto &fb = m_feedback[fk];
+    if (!fb)
+    {
+        fb = std::make_unique<Surface>();
+        fb->base = rt.base; fb->bw = rt.bw; fb->psm = rt.psm; fb->width = rt.width; fb->height = rt.height;
+        gs_rhi::SurfaceDesc d = rt.tex->Desc();
+        d.usage = gs_rhi::SurfaceSampled;
+        fb->tex = m_device->CreateSurface(d);
+    }
+    return fb.get();
+}
+
+GSHwBackend::Surface *GSHwBackend::FindReinterpretSourceLocked(uint32_t tpsm, const PageSet &texPages)
+{
+    // Texel bits must sit inside one element of the target: 4/8-bit textures over 16/32-bit targets,
+    // 16-bit textures over 16/32-bit targets, 32/24-bit textures over 32-bit targets. Z formats and
+    // PSMCT24 targets (memory alpha not held by the target) keep the write-back path.
+    const bool small = IsClutPsm(tpsm);
+    const bool sixteen = tpsm == GS_PSM_CT16 || tpsm == GS_PSM_CT16S;
+    const bool wide = tpsm == GS_PSM_CT32 || tpsm == GS_PSM_CT24;
+    if (!small && !sixteen && !wide)
+        return nullptr;
+    if (m_srcAnyGen != m_srcGen)
+    {
+        m_srcAny.clear();
+        for (auto &t : m_surfaces)
+            if (!t->depth)
+            {
+                m_srcAny |= t->dirty;
+                m_srcAny |= t->detail;
+            }
+        m_srcAnyGen = m_srcGen;
+    }
+    if (!texPages.intersects(m_srcAny))
+        return nullptr;
+    ReinterpCache &cache = m_reinterpCache;
+    if (cache.gen == m_srcGen && cache.tpsm == tpsm && cache.pages == texPages)
+        return cache.result;
+    Surface *best = nullptr;
+    int bestScore = 0;
+    uint32_t bestRows = 0;
+    uint32_t atScore[3] = {}; // candidates per score: with more than one the choice follows lastUse (not cached)
+    for (auto &up : m_surfaces)
+    {
+        Surface &s = *up;
+        if (s.depth || (s.base & 31u) != 0u)
+            continue;
+        const bool s32 = s.psm == GS_PSM_CT32, s16 = s.psm == GS_PSM_CT16 || s.psm == GS_PSM_CT16S;
+        if (!(s32 || (s16 && !wide)))
+            continue;
+        // only worth it when the target holds something the GPU copy of memory lacks (newer data or detail)
+        const int score = texPages.intersects(s.dirty) ? 2 : (texPages.intersects(s.detail) ? 1 : 0);
+        ++atScore[score];
+        if (score == 0 || score < bestScore || (score == bestScore && best && s.lastUse <= best->lastUse))
+            continue;
+        uint32_t rows = s.usedRows;
+        if ((texPages - s.span).any())
+        {
+            // pages below the rows drawn so far: the target can grow (loaded from memory) if it covers them
+            uint32_t y0 = 0, y1 = 0;
+            if (!PageRowRange(s.base, s.bw, s.psm, s.height, texPages, y0, y1) || y1 > s.usedRows + PageRows(s.psm))
+                continue; // (at most one page row more, as in the same-layout path)
+            PageSet grown;
+            AddPages(grown, s.psm, s.base, s.bw, 0, 0, static_cast<int>(s.width) - 1, static_cast<int>(y1) - 1);
+            if ((texPages - grown).any())
+                continue; // the texture reads memory outside this target
+            rows = y1;
+        }
+        best = &s;
+        bestScore = score;
+        bestRows = rows;
+    }
+    if (best)
+        GrowSurfaceLocked(*best, static_cast<int>(bestRows));
+    if (!best || atScore[bestScore] == 1u)
+    {
+        cache.gen = m_srcGen; // (after the growth above)
+        cache.tpsm = tpsm;
+        cache.pages = texPages;
+        cache.result = best;
+    }
+    return best;
 }
 
 void GSHwBackend::MakeCurrentLocked(Surface &s, const PageSet &pages)
@@ -1072,9 +1297,29 @@ void GSHwBackend::MakeCurrentLocked(Surface &s, const PageSet &pages)
     }
 }
 
-void GSHwBackend::MarkWrittenLocked(Surface &s, const PageSet &pages, int x0, int y0, int x1, int y1)
+void GSHwBackend::MarkWrittenLocked(Surface &s, const PageSet &pages, int x0, int y0, int x1, int y1, bool fullWrite)
 {
     BumpPages(pages);
+    const bool scaled = m_options.scale > 1u;
+    if (scaled)
+    {
+        if ((pages - s.detail).any())
+        {
+            s.detail |= pages;
+            ++m_srcGen;
+        }
+        // a full write over pages this target had changed only with bit masks: the other targets'
+        // texels there are no longer a mergeable older version
+        if (fullWrite && pages.intersects(s.maskedDirty))
+        {
+            const PageSet up = pages & s.maskedDirty;
+            for (auto &t : m_surfaces)
+                if (t.get() != &s)
+                    t->detail.remove(up);
+            s.maskedDirty.remove(up);
+            ++m_srcGen;
+        }
+    }
     if (s.dx1 < s.dx0)
     {
         s.dx0 = x0; s.dy0 = y0; s.dx1 = x1; s.dy1 = y1;
@@ -1088,12 +1333,21 @@ void GSHwBackend::MarkWrittenLocked(Surface &s, const PageSet &pages, int x0, in
     if (!fresh.any())
         return;
     s.dirty |= fresh;
+    ++m_srcGen;
+    if (scaled && !fullWrite)
+        s.maskedDirty |= fresh;
     fresh.forEach([&](uint32_t p) { m_owner[p] = &s; m_cpuValid[p] = 0u; });
     m_gpuNewer.remove(fresh); // the target is the only up-to-date copy now
     m_cpuNewer.remove(fresh);
+    // (while this target owns a page no other target can load or draw it, so the detail of the
+    // others only has to be dropped when the page becomes fresh here, or above for masked pages)
     for (auto &t : m_surfaces)
         if (t.get() != &s && t->span.intersects(fresh))
+        {
             t->stale |= fresh & t->span;
+            if (scaled && fullWrite)
+                t->detail.remove(fresh);
+        }
 }
 
 void GSHwBackend::PrepareGpuReadLocked(const PageSet &pages)
@@ -1160,6 +1414,7 @@ void GSHwBackend::PrepareCpuWriteLocked(const PageSet &pages, const PageSet *ful
                            PageSet one;
                            one.set(p);
                            o->dirty.remove(one);
+                           ++m_srcGen;
                            m_owner[p] = nullptr;
                        });
         m_gpuNewer.remove(*fully);
@@ -1177,7 +1432,14 @@ void GSHwBackend::FinishCpuWriteLocked(const PageSet &pages)
     m_cpuNewer |= pages;
     for (auto &t : m_surfaces)
         if (t->span.intersects(pages))
+        {
             t->stale |= pages & t->span;
+            if (t->detail.intersects(pages))
+            {
+                t->detail.remove(pages); // CPU data: a reload must not keep old texels
+                ++m_srcGen;
+            }
+        }
 }
 
 void GSHwBackend::SyncAllToCpuLocked() const
@@ -1468,29 +1730,15 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
     uint32_t vcount = 0;
     int bx0, by0, bx1, by1; // pixel bbox clipped to the scissor (inclusive)
     float su[2] = {}, sv[2] = {}; // sprite texel range
+    float tightU[2] = {}, tightV[2] = {}; // sprite UV at the first/last covered pixel (GS value)
+    float tightDt[2] = {};                // texels per pixel along u, v
+    bool haveTight = false;
     if (sprite)
     {
         const GSVertex &a = batch.vertices[0];
         const GSVertex &b = batch.vertices[1];
         int x0 = static_cast<int>(std::ceil(a.x)) - ofx, y0 = static_cast<int>(std::ceil(a.y)) - ofy;
         int x1 = static_cast<int>(std::ceil(b.x)) - ofx, y1 = static_cast<int>(std::ceil(b.y)) - ofy;
-        float u0f = 0, v0f = 0, u1f = 0, v1f = 0;
-        if (st.prim.tme)
-        {
-            if (st.prim.fst)
-            {
-                u0f = static_cast<float>(a.u >> 4); v0f = static_cast<float>(a.v >> 4);
-                u1f = static_cast<float>(b.u >> 4); v1f = static_cast<float>(b.v >> 4);
-            }
-            else
-            {
-                const float q0 = std::fabs(a.q) > 1.0e-8f ? std::fabs(a.q) : 1.0f;
-                const float q1 = std::fabs(b.q) > 1.0e-8f ? std::fabs(b.q) : 1.0f;
-                u0f = (a.s / q0) * texW; v0f = (a.t / q0) * texH;
-                u1f = (b.s / q1) * texW; v1f = (b.t / q1) * texH;
-            }
-        }
-        // Same corner order as GSCpuBackend::DrawSprite (swap keeps the UV of each corner).
         if (x0 > x1) { std::swap(x0, x1); }
         if (y0 > y1) { std::swap(y0, y1); }
         const int spanX = std::max(1, x1 - x0), spanY = std::max(1, y1 - y0);
@@ -1508,6 +1756,25 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
         const float fog = static_cast<float>(b.fog);
         const float X0 = static_cast<float>(x0), Y0 = static_cast<float>(y0);
         const float X1 = static_cast<float>(x0 + spanX), Y1 = static_cast<float>(y0 + spanY);
+        // The quad edges sit on integer pixel boundaries and D3D interpolates at pixel centres (X + 0.5),
+        // while the GS evaluates the sprite UV at the integer pixel coordinate (gs_sprite_uv.h): give each
+        // corner the GS value half a pixel earlier so the centre of pixel X gets t(X).
+        float u0f = 0, v0f = 0, u1f = 0, v1f = 0;
+        if (st.prim.tme)
+        {
+            const GSSpriteTexMap map = gsSpriteTexMap(batch, texW, texH);
+            u0f = map.u.t0 + map.u.dt * (X0 - 0.5f);
+            u1f = map.u.t0 + map.u.dt * (X1 - 0.5f);
+            v0f = map.v.t0 + map.v.dt * (Y0 - 0.5f);
+            v1f = map.v.t0 + map.v.dt * (Y1 - 0.5f);
+            tightU[0] = map.u.At(bx0);
+            tightU[1] = map.u.At(bx1);
+            tightV[0] = map.v.At(by0);
+            tightV[1] = map.v.At(by1);
+            tightDt[0] = map.u.dt;
+            tightDt[1] = map.v.dt;
+            haveTight = true;
+        }
         auto corner = [&](HwVertex &o, float x, float y, float s, float t)
         {
             o.x = x; o.y = y; o.z = z; o.rgba = rgba; o.s = s; o.t = t; o.q = 1.0f; o.fog = fog;
@@ -1720,16 +1987,19 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
     gs_rhi::BlendDesc blend{};
     blend.writeMask = mask;
     uint32_t blendBits = 0;
+    bool inexactBlend = false;
     if (st.prim.abe)
     {
         if (st.pabe)
             ++m_stats.pabe;
         if (!MapBlend(ctx.alpha, fpsm == GS_PSM_CT24, blend, blendBits))
+            inexactBlend = true; // exact in the shader below when t0 is free, else approximated
+        if ((st.colclamp & 1u) == 0u)
         {
-            if (m_options.verbose && m_stats.unsupportedBlend < 8)
-                std::cout << "[gs-hw] approximate blend alpha=0x" << std::hex << (ctx.alpha & 0xFFu) << std::dec << std::endl;
-            ++m_stats.unsupportedBlend;
+            inexactBlend = true; // COLCLAMP = 0 wraps: only the shader blend can keep the low 8 bits
+            ++m_stats.colorWrap;
         }
+
         blend.writeMask = mask;
         flags |= F_BLEND;
         key.blendFix = static_cast<uint32_t>((ctx.alpha >> 32) & 0xFFu);
@@ -1764,21 +2034,7 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
     if (zs)
         AddPages(zPages, zpsm, zBlock, fbw, bx0, by0, bx1, by1);
 
-    // feedback copy surface of a render target (same size/scale; sampled only)
-    auto feedbackOf = [&](Surface *rt) -> Surface *
-    {
-        const uint64_t fk = (static_cast<uint64_t>(rt->base) << 32) | (static_cast<uint64_t>(rt->bw) << 8) | rt->psm;
-        auto &fb = m_feedback[fk];
-        if (!fb)
-        {
-            fb = std::make_unique<Surface>();
-            fb->base = rt->base; fb->bw = rt->bw; fb->psm = rt->psm; fb->width = rt->width; fb->height = rt->height;
-            gs_rhi::SurfaceDesc d = rt->tex->Desc();
-            d.usage = gs_rhi::SurfaceSampled;
-            fb->tex = m_device->CreateSurface(d);
-        }
-        return fb.get();
-    };
+    auto feedbackOf = [&](Surface *rt) -> Surface * { return FeedbackLocked(*rt); };
 
     // ---- texture source ----
     Surface *source = nullptr;
@@ -1789,7 +2045,7 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
         if (st.linearFilter)
             flags |= F_LINEAR;
         if (sprite)
-            flags |= st.prim.fst ? F_UVROUND : 0u;
+            flags |= (m_options.scale > 1u ? F_SPRITE : 0u) | (st.prim.fst ? F_UVROUND : 0u);
         else
             flags |= st.prim.fst ? F_UVTRUNC : F_STQ;
         const uint64_t clamp = ctx.clamp;
@@ -1882,19 +2138,135 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
             surfPsm = GS_PSM_CT32;
         else if (t.psm == GS_PSM_CT16 || t.psm == GS_PSM_CT16S)
             surfPsm = t.psm;
+        // Scale > 1: prefer render-target texels over the 1x write-back, except when t0 is needed by
+        // the bit-mask merge or the shader blend (a target source would send those to the CPU / the
+        // approximate blend).
+        const bool scaled = m_options.scale > 1u && bitMask == 0u && !inexactBlend;
+        // Texels that decide whether a render target can serve the texture. Scale > 1, sprite: the
+        // texels read between the first and last covered pixel (GS values, rounded like F_UVROUND,
+        // wrap applied) without the 1-texel margin of the range above:
+        //  - point sampling reads floor(uv) (the shader takes the UV at the 1x pixel centre,
+        //    F_SPRITE); a same-layout target (SnappedTap) also reads sub-texels of the neighbours a
+        //    minified pixel covers: ceil(|dt|) - 1 more texels, one when magnified;
+        //  - bilinear reads two taps around each fragment, up to (1 - 1/scale)/2 pixel from the 1x
+        //    centre: on the scaled grid for a same-layout target (SampleTextureScaled), on the 1x grid
+        //    otherwise.
+        // The margin would push PSMT8 reads of the last page row into the next one (target growth into
+        // the Z buffer and a reload per page) and, with REPEAT, wrap to the whole texture (the display
+        // copy 0xA0 -> 0x000 then missed the target and read memory at 1x). Otherwise the conservative range.
+        PageSet selPages = texPages, rePages = texPages;
+        int selU1 = u1r, selV1 = v1r;
+        if (scaled && haveTight)
+        {
+            auto snap = [&](float c) { return st.prim.fst ? std::floor(c * 16.0f + 0.5f) / 16.0f : c; };
+            const float a0 = snap(std::min(tightU[0], tightU[1])), a1 = snap(std::max(tightU[0], tightU[1]));
+            const float b0 = snap(std::min(tightV[0], tightV[1])), b1 = snap(std::max(tightV[0], tightV[1]));
+            constexpr float kEps = 1.0f / 32.0f; // float error of the shader's UV
+            const bool lin = st.linearFilter;
+            const int sc = static_cast<int>(m_options.scale);
+            const float spread = 0.5f - 0.5f / static_cast<float>(sc);
+            auto floorDiv = [](int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); };
+            auto toInt = [](float f) { return static_cast<int>(std::floor(f)); };
+            // texel range [lo, hi] along one axis for GS values c0 <= c1 and dt texels per pixel
+            auto axis = [&](float c0, float c1, float dt, bool onGrid, int ext, int &lo, int &hi)
+            {
+                if (!lin)
+                {
+                    lo = toInt(c0 - kEps) - ext;
+                    hi = toInt(c1 + kEps) + ext;
+                    return;
+                }
+                const float h = std::fabs(dt) * spread;
+                if (onGrid)
+                {
+                    lo = floorDiv(toInt((c0 - h - kEps) * static_cast<float>(sc) - 0.5f), sc);
+                    hi = floorDiv(toInt((c1 + h + kEps) * static_cast<float>(sc) - 0.5f) + 1, sc);
+                }
+                else
+                {
+                    lo = toInt(c0 - h - 0.5f - kEps);
+                    hi = toInt(c1 + h - 0.5f + kEps) + 1;
+                }
+            };
+            auto range = [&](bool onGrid, int extU, int extV, PageSet &out, int &u1, int &v1) -> bool
+            {
+                if (!std::isfinite(a0) || !std::isfinite(a1) || !std::isfinite(b0) || !std::isfinite(b1) ||
+                    !std::isfinite(tightDt[0]) || !std::isfinite(tightDt[1]))
+                    return false;
+                int ulo = 0, uhi = 0, vlo = 0, vhi = 0, ta = 0, tb = 0, tc = 0, td = 0;
+                axis(a0, a1, tightDt[0], onGrid, extU, ulo, uhi);
+                axis(b0, b1, tightDt[1], onGrid, extV, vlo, vhi);
+                if (!wrappedRange(ulo, uhi, texW, wrapU, minU, maxU, ta, tb) || !wrappedRange(vlo, vhi, texH, wrapV, minV, maxV, tc, td))
+                    return false;
+                out.clear();
+                AddPages(out, t.psm, t.tbp0, t.tbw, ta, tc, tb, td);
+                u1 = tb;
+                v1 = td;
+                return true;
+            };
+            auto ext = [&](float dt) { return lin ? 0 : (std::fabs(dt) < 1.0f ? 1 : static_cast<int>(std::ceil(std::fabs(dt))) - 1); };
+            int ru1 = 0, rv1 = 0;
+            if (!range(false, 0, 0, rePages, ru1, rv1))
+                rePages = texPages;
+            if (!range(true, ext(tightDt[0]), ext(tightDt[1]), selPages, selU1, selV1))
+            {
+                selPages = texPages;
+                selU1 = u1r;
+                selV1 = v1r;
+            }
+        }
         Surface *rt = nullptr;
         if (surfPsm != 0xFF && (t.tbp0 & 31u) == 0u)
         {
             rt = FindSurfaceLocked(t.tbp0, std::max<uint32_t>(t.tbw, 1u), surfPsm, false);
             if (!rt && surfPsm == GS_PSM_CT32)
                 rt = FindSurfaceLocked(t.tbp0, std::max<uint32_t>(t.tbw, 1u), GS_PSM_CT24, false);
-            // only worth it when the target has data the GPU copy lacks
-            if (rt && (!(texPages.intersects(rt->dirty)) || u1r >= static_cast<int>(rt->width) || v1r >= static_cast<int>(rt->usedRows)))
+            // only worth it when the target has data the GPU copy lacks: newer pages, or (scale > 1)
+            // texels at the internal resolution that the 1x write-back would drop
+            const bool better = selPages.intersects(rt ? rt->dirty : PageSet{}) ||
+                                (scaled && rt && rt->psm != GS_PSM_CT24 && selPages.intersects(rt->detail));
+            // scale > 1: texel rows just past the rows drawn so far (one page row: e.g. the bilinear
+            // margin of the copy to the display buffer) are loaded into the target instead of reading
+            // it all at 1x; a range far past them (wrap modes) keeps the memory path
+            if (rt && better && scaled && selV1 >= static_cast<int>(rt->usedRows) &&
+                selV1 < static_cast<int>(std::min<uint32_t>(rt->usedRows + PageRows(rt->psm), rt->height)) &&
+                selU1 < static_cast<int>(rt->width))
+                GrowSurfaceLocked(*rt, selV1 + 1);
+            if (rt && (!better || selU1 >= static_cast<int>(rt->width) || selV1 >= static_cast<int>(rt->usedRows)))
                 rt = nullptr;
         }
-        if (rt)
+        // Scale > 1, texture with another layout over a target (PSMT8 channel reads of the frame,
+        // PSMCT16 views of a PSMCT32 target): read the target's texels instead of the 1x write-back.
+        Surface *reinterp = (!rt && scaled && t.tbw != 0u) ? FindReinterpretSourceLocked(t.psm, rePages) : nullptr;
+        if (reinterp)
         {
-            MakeCurrentLocked(*rt, texPages);
+            MakeCurrentLocked(*reinterp, rePages);
+            source = reinterp;
+            if (reinterp == color)
+            {
+                // the GS reads the memory as it was before this primitive
+                Surface *fb = feedbackOf(reinterp);
+                uint32_t y0 = 0, y1 = 0;
+                FlushBatchLocked();
+                EndPassLocked();
+                if (fb && fb->tex && PageRowRange(reinterp->base, reinterp->bw, reinterp->psm, reinterp->usedRows, rePages, y0, y1))
+                {
+                    const uint32_t sc = m_options.scale;
+                    const gs_rhi::Rect r{0u, y0 * sc, reinterp->width * sc, (y1 - y0) * sc};
+                    m_device->CopySurface(*fb->tex, r.x, r.y, *reinterp->tex, r);
+                    ++m_stats.feedbackCopies;
+                }
+                source = fb;
+            }
+            flags |= F_SRCREINT;
+            dc.src[0] = m_options.scale;
+            dc.src[2] = reinterp->base | (reinterp->bw << 16);
+            dc.src[3] = reinterp->psm;
+            ++m_stats.rtReinterp;
+        }
+        else if (rt)
+        {
+            MakeCurrentLocked(*rt, selPages);
             if (rt == color)
             {
                 // feedback: the GS reads the memory as it was before this primitive
@@ -1927,8 +2299,8 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
         for (uint32_t i = 0; i < vcount; ++i)
             v[i].tex = texWord;
         // per-primitive texture base / CLUT slot travel in the vertices; render-target sources keep
-        // the base in the key (they are bound by surface)
-        dc.tex0[0] = source ? t.tbp0 : 0u;
+        // the base in the key (they are bound by surface; reinterpreted ones address by the vertex base)
+        dc.tex0[0] = (source && !reinterp) ? t.tbp0 : 0u;
     }
 
     if (bitMask && source)
@@ -1938,6 +2310,37 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
     MakeCurrentLocked(*color, framePages);
     if (zs)
         MakeCurrentLocked(*zs, zPages);
+
+    if (inexactBlend && (bitMask || source))
+    {
+        // t0 is taken: keep the fixed-function approximation
+        if (m_options.verbose && m_stats.unsupportedBlend < 8)
+            std::cout << "[gs-hw] approximate blend alpha=0x" << std::hex << (ctx.alpha & 0xFFu) << std::dec << std::endl;
+        ++m_stats.unsupportedBlend;
+    }
+    else if (inexactBlend)
+    {
+        // Blends the fixed-function unit cannot express (e.g. Cd*Ad: the GS scales by Ad/128, so 0x80 = 1.0
+        // and up to ~2.0, while D3D's destination alpha is a/255): the shader reads Cd/Ad from a
+        // pre-primitive copy of the covered pixels and evaluates ((A-B)*C>>7)+D itself, blending off.
+        Surface *fb = feedbackOf(color);
+        FlushBatchLocked();
+        EndPassLocked();
+        const uint32_t sc = m_options.scale;
+        const gs_rhi::Rect r{static_cast<uint32_t>(bx0) * sc, static_cast<uint32_t>(by0) * sc, static_cast<uint32_t>(bx1 - bx0 + 1) * sc,
+                             static_cast<uint32_t>(by1 - by0 + 1) * sc};
+        m_device->CopySurface(*fb->tex, r.x, r.y, *color->tex, r);
+        ++m_stats.feedbackCopies;
+        if (m_options.verbose && m_stats.shaderBlend < 8)
+            std::cout << "[gs-hw] shader blend alpha=0x" << std::hex << (ctx.alpha & 0xFFu) << " fix=0x" << ((ctx.alpha >> 32) & 0xFFu)
+                      << " fbp=0x" << ctx.frame.fbp << std::dec << std::endl;
+        ++m_stats.shaderBlend;
+        source = fb;
+        flags = (flags & ~F_BLEND) | F_SHBLEND;
+        blend.enable = false;
+        blendBits = static_cast<uint32_t>(ctx.alpha & 0xFFu) | (static_cast<uint32_t>((ctx.alpha >> 32) & 0xFFu) << 8) |
+                    ((fpsm == GS_PSM_CT24 ? 1u : 0u) << 16) | (((st.colclamp & 1u) == 0u ? 1u : 0u) << 17);
+    }
 
     if (bitMask)
     {
@@ -1979,6 +2382,7 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
         dc.tex1[0] = dc.tex1[1] = dc.tex1[2] = 0u;
         dc.misc[0] = 0u;
         dc.misc[2] = 0u; // 1 = second pass of the alpha test (fail branch), see FlushBatchLocked
+        dc.tex1[3] = m_options.scale; // internal scale (point-sampled sprites, gs_hw_shaders.h)
     }
 
     key.color = color;
@@ -1991,14 +2395,16 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
         depth.write = false;
         zwrite2 = false;
     }
-    key.pipeline = PipelineKey(blend, depth, hasDepth, true);
+    // scale > 1: the scaled draw program only where its paths run (see m_drawProgramScaled)
+    const uint32_t program = (flags & F_SRCREINT) != 0u || (flags & (F_TME | F_SPRITE | F_LINEAR)) == (F_TME | F_SPRITE) ? kPipelineScaled : 0u;
+    key.pipeline = PipelineKey(blend, depth, hasDepth, true) | program;
     if (second)
     {
         gs_rhi::BlendDesc b2 = blend;
         b2.writeMask = mask2;
         gs_rhi::DepthDesc d2 = depth;
         d2.write = zwrite2;
-        key.pipeline2 = PipelineKey(b2, d2, hasDepth, true);
+        key.pipeline2 = PipelineKey(b2, d2, hasDepth, true) | program;
         ++m_stats.twoPass;
     }
     const uint32_t sc = m_options.scale;
@@ -2024,9 +2430,9 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
         m_key = key;
     }
     m_vertices.insert(m_vertices.end(), v, v + vcount);
-    MarkWrittenLocked(*color, framePages, bx0, by0, bx1, by1);
+    MarkWrittenLocked(*color, framePages, bx0, by0, bx1, by1, bitMask == 0u);
     if (zs && (depth.write || zwrite2))
-        MarkWrittenLocked(*zs, zPages, bx0, by0, bx1, by1);
+        MarkWrittenLocked(*zs, zPages, bx0, by0, bx1, by1, true);
     ++m_stats.gpuPrims;
     return true;
 }
@@ -2220,7 +2626,14 @@ void GSHwBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
         FinishCpuWriteLocked(normal);
         for (auto &t : m_surfaces)
             if (t->span.intersects(patch))
+            {
                 t->stale |= patch & t->span;
+                if (t->detail.intersects(patch))
+                {
+                    t->detail.remove(patch);
+                    ++m_srcGen;
+                }
+            }
         return;
     }
     if (fast)
@@ -2313,6 +2726,25 @@ GSTransferSnapshot GSHwBackend::GetTransferSnapshot() const
     return s;
 }
 
+bool GSHwBackend::ReadSurfaceScaled(uint32_t fbp, uint32_t fbw, uint32_t psm, std::vector<uint8_t> &rgba, uint32_t &w, uint32_t &h)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    if (!gpuActive())
+        return false;
+    Surface *s = FindSurfaceLocked(GSInternal::framePageBaseToBlock(fbp), std::max<uint32_t>(fbw, 1u), static_cast<uint8_t>(psm), false);
+    if (!s || s->usedRows == 0u)
+        return false;
+    FlushBatchLocked();
+    EndPassLocked();
+    MakeCurrentLocked(*s, s->span);
+    EndPassLocked();
+    const uint32_t sc = m_options.scale;
+    w = s->width * sc;
+    h = s->usedRows * sc;
+    rgba.assign(static_cast<size_t>(w) * h * 4u, 0u);
+    return m_device->ReadbackSurface(*s->tex, {0, 0, w, h}, rgba.data(), w * 4u);
+}
+
 void GSHwBackend::WaitGpuIdle()
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
@@ -2333,6 +2765,86 @@ void GSHwBackend::BuildPresentFrameOnCpuLocked(const GSPresentationRequest &requ
     if (m_vram)
         std::memcpy(m_presentSnapshot.data(), m_vram, std::min<uint32_t>(m_vramSize, kVramBytes));
     out = m_presenter.Present(request);
+}
+
+void GSHwBackend::PresentCpuFrameLocked(const PresentationFrame &frame)
+{
+    if (!frame || frame.pixels.size() < static_cast<size_t>(kHostFrameWidth) * kHostFrameHeight * 4u)
+        return;
+    if (!m_presentSurface)
+        m_presentSurface = m_device->CreateSurface(
+            {kHostFrameWidth, kHostFrameHeight, gs_rhi::SurfaceFormat::RGBA8, gs_rhi::SurfaceSampled});
+    if (!m_presentSurface || !m_device->UploadSurface(*m_presentSurface, {0, 0, kHostFrameWidth, kHostFrameHeight},
+                                                      frame.pixels.data(), kHostFrameWidth * 4u))
+        return;
+    const uint32_t w = std::min(frame.width, kHostFrameWidth), h = std::min(frame.height, kHostFrameHeight);
+    m_device->PresentSurface(*m_presentSurface, {0, 0, w, h}, PresentFilter(w, h, kHostFrameWidth, kHostFrameHeight));
+}
+
+namespace
+{
+    // Debug output of PS2X_GS_HW_SHOT_FULLRES: the readback at internal resolution as a 32-bit BMP (no dependencies).
+    void SaveBmpOpaque(const std::string &path, const uint8_t *rgba, uint32_t w, uint32_t h)
+    {
+        std::FILE *f = std::fopen(path.c_str(), "wb");
+        if (!f)
+            return;
+        const uint32_t imageBytes = w * h * 4u, fileBytes = 54u + imageBytes;
+        uint8_t hdr[54] = {'B', 'M'};
+        auto put32 = [&](int at, uint32_t v) { for (int i = 0; i < 4; ++i) hdr[at + i] = static_cast<uint8_t>(v >> (8 * i)); };
+        put32(2, fileBytes);
+        put32(10, 54u);
+        put32(14, 40u);
+        put32(18, w);
+        put32(22, static_cast<uint32_t>(-static_cast<int32_t>(h))); // top-down
+        hdr[26] = 1;
+        hdr[28] = 32;
+        put32(34, imageBytes);
+        std::fwrite(hdr, 1, sizeof(hdr), f);
+        std::vector<uint8_t> row(static_cast<size_t>(w) * 4u);
+        for (uint32_t y = 0; y < h; ++y)
+        {
+            const uint8_t *in = rgba + static_cast<size_t>(y) * w * 4u;
+            for (uint32_t x = 0; x < w; ++x)
+            {
+                row[x * 4u + 0u] = in[x * 4u + 2u];
+                row[x * 4u + 1u] = in[x * 4u + 1u];
+                row[x * 4u + 2u] = in[x * 4u + 0u];
+                row[x * 4u + 3u] = 0xFFu;
+            }
+            std::fwrite(row.data(), 1, row.size(), f);
+        }
+        std::fclose(f);
+    }
+}
+
+bool GSHwBackend::ReadDisplayedSurfaceLocked(Surface &s, const GSFrameReg &src, uint32_t dw, uint32_t dh, PresentationFrame &frame)
+{
+    // 1x grid: the top-left sample of each scale x scale block (as the write-back does). Alpha forced opaque.
+    const uint32_t sc = m_options.scale;
+    const uint32_t w = std::min({dw ? dw : 640u, s.width, kHostFrameWidth});
+    const uint32_t h = std::min({dh ? dh : 512u, s.usedRows ? s.usedRows : s.height, kHostFrameHeight});
+    std::vector<uint8_t> scaled(static_cast<size_t>(w) * sc * h * sc * 4u);
+    if (!m_device->ReadbackSurface(*s.tex, {0, 0, w * sc, h * sc}, scaled.data(), w * sc * 4u))
+    {
+        std::cout << "[gs-hw] shot: readback failed (" << w * sc << "x" << h * sc << ")" << std::endl;
+        return false;
+    }
+    if (const char *dir = std::getenv("PS2X_GS_HW_SHOT_FULLRES"); dir && *dir)
+        SaveBmpOpaque(std::string(dir) + "/full_" + std::to_string(m_presents) + ".bmp", scaled.data(), w * sc, h * sc);
+    frame.width = w;
+    frame.height = h;
+    frame.pixels.assign(static_cast<size_t>(kHostFrameWidth) * h * 4u, 0u);
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x)
+        {
+            const uint8_t *in = scaled.data() + (static_cast<size_t>(y) * sc * w * sc + static_cast<size_t>(x) * sc) * 4u;
+            uint8_t *out = frame.pixels.data() + (static_cast<size_t>(y) * kHostFrameWidth + x) * 4u;
+            out[0] = in[0]; out[1] = in[1]; out[2] = in[2]; out[3] = 0xFFu;
+        }
+    frame.displayFbp = src.fbp;
+    frame.sourceFbp = src.fbp;
+    return true;
 }
 
 PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
@@ -2367,7 +2879,9 @@ PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
     Surface *s = (crt1 || crt2) ? FindSurfaceLocked(GSInternal::framePageBaseToBlock(src.fbp), std::max<uint32_t>(src.fbw, 1u), src.psm, false)
                                 : nullptr;
     const bool wantCpu = m_options.cpuFrameEvery != 0u && (m_presents % m_options.cpuFrameEvery) == 0u;
-    if (s && !m_options.headless)
+    const bool hasWindow = !m_options.headless;
+    const bool shot = request.capture;
+    if (s && hasWindow)
     {
         const uint32_t sc = m_options.scale;
         const uint32_t w = std::min(dw ? dw : 640u, s->width), h = std::min(dh ? dh : 512u, s->usedRows ? s->usedRows : s->height);
@@ -2376,38 +2890,30 @@ PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
         AddPages(pages, src.psm, s->base, s->bw, 0, 0, static_cast<int>(w) - 1, static_cast<int>(h) - 1);
         MakeCurrentLocked(*s, pages);
         EndPassLocked();
-        gs_rhi::GfxDevice::FilterConstantsFn fc;
-#if defined(PS2X_HW_POSTFX)
-        static const ps2_postfx::CrtConfig crt = ps2_postfx::crtConfigFromEnv();
-        static const Clock::time_point t0 = Clock::now();
-        if (crt.enabled)
-        {
-            const gs_rhi::SurfaceDesc &d = s->tex->Desc();
-            const float tsec = std::chrono::duration<float>(Clock::now() - t0).count();
-            fc = [&, tsec](uint32_t ow, uint32_t oh, std::vector<uint8_t> &out)
-            {
-                const ps2_postfx::CrtShaderParams p = ps2_postfx::computeCrtParams(
-                    crt, static_cast<float>(w * sc), static_cast<float>(h * sc), static_cast<float>(d.width), static_cast<float>(d.height),
-                    static_cast<float>(ow), static_cast<float>(oh), tsec);
-                out.resize(sizeof(p));
-                std::memcpy(out.data(), &p, sizeof(p));
-            };
-        }
-#endif
-        m_device->PresentSurface(*s->tex, {0, 0, w * sc, h * sc}, fc);
-        m_device->PumpEvents();
+        const gs_rhi::SurfaceDesc &d = s->tex->Desc();
+        m_device->PresentSurface(*s->tex, {0, 0, w * sc, h * sc}, PresentFilter(w * sc, h * sc, d.width, d.height));
     }
     if (wantCpu || !s || m_options.headless)
+    {
         BuildPresentFrameOnCpuLocked(request, frame);
+        if (!s && hasWindow)
+            PresentCpuFrameLocked(frame);
+    }
+    else if (shot && ReadDisplayedSurfaceLocked(*s, src, dw, dh, frame))
+    {
+        // screenshot without CPUFRAME: the displayed surface as the GPU holds it (frame filled above)
+    }
     else
     {
-        // GPU-only frame: keep the host window alive with a small black frame.
-        frame.width = 64;
-        frame.height = 64;
-        frame.pixels.assign(64u * 64u * 4u, 0u);
+        // GPU-only frame: the host gets a small black frame (its window is normally hidden).
+        frame.width = kPlaceholderSize;
+        frame.height = kPlaceholderSize;
+        frame.pixels.assign(static_cast<size_t>(kHostFrameWidth) * kPlaceholderSize * 4u, 0u);
         frame.displayFbp = src.fbp;
         frame.sourceFbp = src.fbp;
     }
+    if (hasWindow)
+        m_device->PumpEvents(); // every present: this window takes the keyboard and the close request
     if (m_options.verbose && (m_presents % 300u) == 0u)
         std::cout << "[gs-hw] " << StatsLine() << std::endl;
     return frame;
