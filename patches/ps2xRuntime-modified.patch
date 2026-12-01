@@ -30530,10 +30530,10 @@ index 52af841..5598725 100644
  
      std::lock_guard<std::mutex> lock(m_mutex);
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
-index c11c027..3903a52 100644
+index c11c027..fa10986 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 +++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
-@@ -1,783 +1,907 @@
+@@ -1,783 +1,909 @@
 -// Based on Blackline Interactive implementation
 -#include "runtime/ps2_memory.h"
 -#include <cstring>
@@ -32154,7 +32154,9 @@ index c11c027..3903a52 100644
 +
 +            const uint32_t alignment = m_vif1UnpackCommand != 0u ? m_vif1UnpackAlignment : ((pos / 4u) & 1u);
 +            const uint8_t *srcBase = data + pos;
-+            uint32_t sourceBytes = sizeBytes - pos;
++            // The decoder reads at most this command's data plus one word (V3-32 lookahead). The VU1 thread
++            // copies sourceBytes into its ring, so passing the rest of the DMA packet made that mode quadratic.
++            uint32_t sourceBytes = std::min<uint32_t>(sizeBytes - pos, totalBytes + 4u);
 +            uint32_t consumedBytes = totalBytes;
 +            if (m_vif1UnpackCommand != 0u || totalBytes > sizeBytes - pos)
 +            {

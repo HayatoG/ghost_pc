@@ -39,6 +39,61 @@ namespace ps2_perf
     }
 
 #if defined(_WIN32)
+    namespace
+    {
+#if defined(_M_X64)
+        // Walks the stack of a suspended thread up to the first frame inside [base, base + imageSize) and returns
+        // its RVA (0 = none). Allocates nothing. Used when the sample landed in the kernel or in a system DLL, to
+        // tell which of our functions is waiting there.
+        uint64_t firstCallerInModule(CONTEXT context, uint64_t base, uint64_t imageSize)
+        {
+            constexpr int kMaxDepth = 48;
+            __try
+            {
+                for (int depth = 0; depth < kMaxDepth && context.Rip != 0; ++depth)
+                {
+                    if (context.Rip >= base && context.Rip < base + imageSize)
+                        return context.Rip - base;
+                    DWORD64 imageBase = 0;
+                    PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &imageBase, nullptr);
+                    if (function == nullptr)
+                    {
+                        // leaf function: the return address is on the top of the stack
+                        context.Rip = *reinterpret_cast<const DWORD64 *>(context.Rsp);
+                        context.Rsp += sizeof(DWORD64);
+                        continue;
+                    }
+                    PVOID handlerData = nullptr;
+                    DWORD64 establisher = 0;
+                    RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, context.Rip, function, &context, &handlerData,
+                                     &establisher, nullptr);
+                }
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+            return 0;
+        }
+#else
+        uint64_t firstCallerInModule(const CONTEXT &, uint64_t, uint64_t) { return 0; }
+#endif
+
+        void writeHistogram(const std::string &path, const std::string &header, const std::vector<uint64_t> &samples)
+        {
+            std::unordered_map<uint64_t, uint32_t> histogram;
+            for (const uint64_t rva : samples)
+                ++histogram[rva];
+            std::vector<std::pair<uint64_t, uint32_t>> sorted(histogram.begin(), histogram.end());
+            std::sort(sorted.begin(), sorted.end(),
+                      [](const auto &left, const auto &right)
+                      { return left.second > right.second; });
+            std::ofstream out(path, std::ios::out | std::ios::trunc);
+            out << header << '\n';
+            for (const auto &[rva, count] : sorted)
+                out << "0x" << std::hex << rva << std::dec << ' ' << count << '\n';
+        }
+    }
+
     bool SamplingProfiler::start(void *threadHandle, double delaySeconds, double durationSeconds,
                                  const std::string &outPath)
     {
@@ -78,6 +133,8 @@ namespace ps2_perf
         constexpr size_t kMaxSamples = 400000;
         std::vector<uint64_t> samples;
         samples.reserve(kMaxSamples);
+        std::vector<uint64_t> callers; // first in-module frame of the samples that landed outside
+        callers.reserve(kMaxSamples);
         uint64_t outside = 0;
         uint64_t failed = 0;
 
@@ -85,13 +142,16 @@ namespace ps2_perf
         while (!m_stop.load(std::memory_order_acquire) && Clock::now() < end && samples.size() < kMaxSamples)
         {
             CONTEXT context{};
-            context.ContextFlags = CONTEXT_CONTROL;
+            context.ContextFlags = CONTEXT_FULL;
             uint64_t rip = 0;
+            uint64_t caller = 0;
             bool ok = false;
             if (SuspendThread(target) != static_cast<DWORD>(-1))
             {
                 ok = GetThreadContext(target, &context) != 0;
                 rip = context.Rip;
+                if (ok && (rip < base || rip >= base + imageSize))
+                    caller = firstCallerInModule(context, base, imageSize);
                 ResumeThread(target);
             }
             if (!ok)
@@ -105,30 +165,23 @@ namespace ps2_perf
             else
             {
                 ++outside; // kernel / system DLL (I/O, locks, waits): reported in the header line
+                if (caller != 0 && callers.size() < kMaxSamples)
+                    callers.push_back(caller);
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         timeEndPeriod(1);
 
-        std::unordered_map<uint64_t, uint32_t> histogram;
-        for (const uint64_t rva : samples)
-        {
-            ++histogram[rva];
-        }
-        std::vector<std::pair<uint64_t, uint32_t>> sorted(histogram.begin(), histogram.end());
-        std::sort(sorted.begin(), sorted.end(),
-                  [](const auto &left, const auto &right)
-                  { return left.second > right.second; });
-
-        std::ofstream out(outPath, std::ios::out | std::ios::trunc);
-        out << "# samples_in_module=" << samples.size() << " samples_outside_module=" << outside
-            << " failed=" << failed << " image_size=0x" << std::hex << imageSize << std::dec << '\n';
-        for (const auto &[rva, count] : sorted)
-        {
-            out << "0x" << std::hex << rva << std::dec << ' ' << count << '\n';
-        }
-        std::cout << "[profile] wrote " << sorted.size() << " distinct addresses (" << samples.size()
-                  << " samples in module, " << outside << " outside) to " << outPath << std::endl;
+        std::ostringstream header;
+        header << "# samples_in_module=" << samples.size() << " samples_outside_module=" << outside
+               << " failed=" << failed << " image_size=0x" << std::hex << imageSize;
+        writeHistogram(outPath, header.str(), samples);
+        // Same format (resolve_profile.py reads it): who called into the system for the outside samples.
+        std::ostringstream callersHeader;
+        callersHeader << "# callers_of_outside_samples=" << callers.size() << " samples_outside_module=" << outside;
+        writeHistogram(outPath + ".callers", callersHeader.str(), callers);
+        std::cout << "[profile] wrote " << samples.size() << " samples in module, " << outside << " outside ("
+                  << callers.size() << " with a caller) to " << outPath << std::endl;
     }
 #else
     bool SamplingProfiler::start(void *, double, double, const std::string &)

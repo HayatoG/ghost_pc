@@ -84,7 +84,7 @@ git -C third_party\PS2Recomp checkout FETCH_HEAD
 | Variável | Efeito |
 |---|---|
 | `PS2X_VU1_NATIVE` | Executor nativo do VU1, **ligado por padrão**; `0` volta ao interpretador |
-| `PS2X_THREADS` | Experimental: `vu`, `vu-verify`, `iop` (`vu` é correto mas lento) |
+| `PS2X_THREADS` | `vu` (padrão deste jogo no `game.toml`: VU1 em thread, cena 3D de ~15 para ~25 quadros/s), `vu-verify`, `iop` (experimental) |
 | `PS2X_VU_THREAD_LOCKSTEP`, `PS2X_VU_THREAD_RING_MB` | Depuração e anel da thread do VU1 |
 | `PS2X_IOP_IDLE_FASTPATH` | Atalho de ocioso do IOP, ligado por padrão; `0` desliga |
 | `PS2X_VFS_CACHE_MB` (`_BLOCK_KB`, `_LOG`, `_SKIP`), `PS2X_VFS_PRELOAD_MB` | Cache do disco na RAM (`0` desliga) |
