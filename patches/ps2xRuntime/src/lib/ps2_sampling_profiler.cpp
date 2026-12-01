@@ -41,6 +41,8 @@ namespace ps2_perf
 #if defined(_WIN32)
     namespace
     {
+        std::atomic<HANDLE> g_vuThread{nullptr};
+
 #if defined(_M_X64)
         // Walks the stack of a suspended thread up to the first frame inside [base, base + imageSize) and returns
         // its RVA (0 = none). Allocates nothing. Used when the sample landed in the kernel or in a system DLL, to
@@ -94,6 +96,16 @@ namespace ps2_perf
         }
     }
 
+    void registerProfiledVuThread()
+    {
+        if (g_vuThread.load(std::memory_order_acquire) != nullptr)
+            return;
+        HANDLE copy = nullptr;
+        if (DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &copy, 0, FALSE,
+                            DUPLICATE_SAME_ACCESS))
+            g_vuThread.store(copy, std::memory_order_release); // kept open until the process ends
+    }
+
     bool SamplingProfiler::start(void *threadHandle, double delaySeconds, double durationSeconds,
                                  const std::string &outPath)
     {
@@ -110,7 +122,7 @@ namespace ps2_perf
     void SamplingProfiler::run(void *threadHandle, double delaySeconds, double durationSeconds, std::string outPath)
     {
         using Clock = std::chrono::steady_clock;
-        const HANDLE target = static_cast<HANDLE>(threadHandle);
+        HANDLE target = static_cast<HANDLE>(threadHandle);
         const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
         uint64_t imageSize = 0;
         {
@@ -126,6 +138,17 @@ namespace ps2_perf
         while (!m_stop.load(std::memory_order_acquire) && Clock::now() < warmEnd)
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+
+        if (const char *thread = std::getenv("PS2X_PROFILE_THREAD"); thread && std::strcmp(thread, "vu") == 0)
+        {
+            target = g_vuThread.load(std::memory_order_acquire);
+            if (target == nullptr)
+            {
+                std::cerr << "[profile] PS2X_PROFILE_THREAD=vu: no VU1 thread (is PS2X_THREADS=vu set?)" << std::endl;
+                timeEndPeriod(1);
+                return;
+            }
         }
 
         // The target is suspended while it is sampled: it may hold the heap lock, so NOTHING may allocate in that
@@ -184,6 +207,8 @@ namespace ps2_perf
                   << callers.size() << " with a caller) to " << outPath << std::endl;
     }
 #else
+    void registerProfiledVuThread() {}
+
     bool SamplingProfiler::start(void *, double, double, const std::string &)
     {
         return false;

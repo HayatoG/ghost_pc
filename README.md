@@ -39,7 +39,7 @@ Com gamepad virtual e capturas: acrescente `--pad-script ghost_pc\pad_scripts\sm
 - Passa por boot, menu de idioma, vídeo de abertura, título e cutscenes com legenda, e chega à primeira cena 3D de gameplay.
 - Na cena 3D, em 04/11, cenário, cores e personagem estavam parecidos com a referência do PCSX2; o texto e o retrato da caixa de diálogo **não apareciam** (causa não investigada).
 - **Sem som.** Memory card não testado.
-- **Gameplay 3D quase na velocidade original:** com vídeo a 60 Hz (`PS2X_VIDEO_HZ=60`) a cena fica em ~59,95 vsync/s (01/12), **30 quadros/s** com a velocidade do jogo ajustada ([`docs/frame-pacing.md`](docs/frame-pacing.md)). O padrão do launcher segue o PAL original (50 Hz, 25 quadros/s). Medido numa única cena.
+- **Gameplay 3D quase na velocidade original:** com vídeo a 60 Hz (`PS2X_VIDEO_HZ=60`) a cena fica em ~59,95 vsync/s (01/12), **30 quadros/s** com a velocidade do jogo ajustada ([`docs/frame-pacing.md`](docs/frame-pacing.md)). Desde 01/12 o `game.toml` liga 60 Hz por padrão (`PS2X_VIDEO_HZ=50` no ambiente volta ao PAL original, 25 quadros/s). Medido numa única cena; numa rota longa há um trecho que cai para 2 a 5 vsync/s (em investigação).
 
 ## Desempenho
 Relatório completo (metodologia, antes/depois, build, CPU/RAM/GPU, pendências): [`docs/relatorio-performance.md`](docs/relatorio-performance.md). Dados e fontes: `docs/perf/data.json`. Gráficos regenerados por `powershell -NoProfile -File tools\make_report.ps1`.

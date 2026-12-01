@@ -25284,10 +25284,10 @@ index 3f03464..74b3365 100644
      }
  
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 609270c..f67000d 100644
+index 609270c..d29d7b0 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -1,2472 +1,2949 @@
+@@ -1,2472 +1,2950 @@
 -#include "ps2_runtime.h"
 -#include "ps2_log.h"
 -#include "ps2_stubs.h"
@@ -28567,6 +28567,7 @@ index 609270c..f67000d 100644
 +        ps2_vu_thread::g_state.handlers[ps2_vu_thread::MsgCall] = [](const ps2_vu_thread::MsgHeader &h, const uint8_t *)
 +        {
 +            PS2Runtime *rt = s_vuThreadRuntime;
++            ps2_perf::registerProfiledVuThread();
 +            rt->m_vu1.state().dBitEnabled = (h.c & 2u) != 0u;
 +            rt->m_vu1.state().tBitEnabled = (h.c & 4u) != 0u;
 +            const uint32_t top = h.b & 0xFFFFu;

@@ -56,7 +56,7 @@ git -C third_party\PS2Recomp checkout FETCH_HEAD
 | Variável | Efeito |
 |---|---|
 | `PS2X_TARGET_FPS` | Limite de apresentação do host. Padrão 60; `0` = ilimitado |
-| `PS2X_VIDEO_HZ` | Vblank emulado: `60` (padrão) ou `50` (PAL). O launcher define pela região do `game.toml`; `[run.env]` do `game.toml` e o ambiente do usuário vencem. A 60 Hz este jogo roda a 30 quadros/s na velocidade certa |
+| `PS2X_VIDEO_HZ` | Vblank emulado: `60` (padrão) ou `50` (PAL). O launcher define pela região do `game.toml`; `[run.env]` do `game.toml` e o ambiente do usuário vencem. A 60 Hz este jogo roda a 30 quadros/s na velocidade certa; o `game.toml` liga 60 por padrão desde 01/12 |
 | `PS2X_PAD_SCRIPT` | Script do pad virtual (formato em `ps2_virtual_pad.h`; exemplos em `../pad_scripts/`) |
 | `PS2X_PAD_CLOCK` | O que o `<frame>` do script conta: `guest` (padrão) = vsyncs emulados; `host` = quadros do host. Scripts antigos foram escritos para `host`; `bench_menu_guest.txt` é a versão `guest` |
 | `PS2X_FPS_LOG` | CSV `t_s,fps,avg_ms,max_ms,guest_vsync_hz`, uma linha por segundo. O resumo `[perf] ... realtime_pct=` sai no stdout ao encerrar (100% = velocidade real) |

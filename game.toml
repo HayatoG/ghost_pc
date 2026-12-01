@@ -27,6 +27,10 @@ PS2X_TARGET_FPS = "60"
 # VU1 em thread propria: a cena 3D vai de ~15 para ~25 quadros/s (docs/threading-design.md, 10.7.5).
 # Para desligar: --threads off ou "threads = off" no launcher.cfg.
 PS2X_THREADS = "vu"
+# Video a 60 Hz (padrao por decisao do usuario, 01/12/2026): o jogo desenha 1 quadro a cada 2 VBlanks, entao
+# 50 Hz (PAL) limita a 25 quadros/s e 60 Hz permite 30. ghost_overrides.cpp faz o jogo seguir o proprio caminho
+# de 60 Hz (velocidade certa; docs/frame-pacing.md). Para voltar ao PAL: PS2X_VIDEO_HZ=50 no ambiente.
+PS2X_VIDEO_HZ = "60"
 
 [art]
 # Janela do launcher (ps2launch-gui): ponto da capa local (artwork/capsule_vertical.png, nao
