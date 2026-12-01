@@ -52,6 +52,8 @@ Leitura: o `ctx->pc` vale ~2-4 % da função (não compensa regenerar 41 808 arq
 
 Juntas, as duas são ~2 % da thread por um rebuild que outro agente já vá fazer; sozinhas não pagam os 12,5 min de máquina parada.
 
+**Aplicadas em 01/12/2026.** Rebuild completo em 640 s; oráculo idêntico até o vsync 8400; cena 3D a 60 Hz foi de 54,97/53,99 para 56,91/56,24 vsync/s (~+4 %, mais do que a estimativa acima; medida única por etapa, duas corridas). As macros estão em `ps2_runtime_macros.h` (`PS2_IN_RDRAM`); o passe do MAC altera arquivos gerados: `tools/recomp_cycle.ps1` agora o aplica na saída do recompilador antes de sincronizar (desligue com `-NoLazyVu0Mac`). Quem rodar o `ps2_recomp` à mão precisa rodá-lo também.
+
 ## 6. Próximos alvos maiores no guest
 
 O guest inteiro é ~14 % da thread; mesmo zerando o overhead do gerador o teto é baixo. Ganhos maiores continuam em VU1 (23 %), runtime EE + espera ociosa (~21 %) e no lado CPU do GS (`gameplay-profile-hw2-2026-11-05.md`, seção 6).

@@ -210,6 +210,30 @@ Mesma cena, janela de vsync 7530-7640, limite de 60 no loop do host, Discord e E
 - Imagem verificada pelo hash do fluxo GS, desligado contra `vu`: idêntico até o vsync 7620 (`35004f17...`, igual à referência de 05/11) e até o vsync 8400 (`9546272c...`).
 - Uma única cena medida. Os 30 quadros/s pedidos exigem ~60 vsync/s (cerca de 22 % mais rápido que hoje) **e** mudar o ritmo do jogo: vídeo a 60 Hz (o jogo anda 20 % mais rápido) ou um patch na taxa de quadros do próprio jogo.
 
+## 12. 01/12/2026: a cena chega a 60 vsync/s (30 quadros por segundo)
+
+Mesma cena e janela, `PS2X_THREADS=vu`, vídeo a 60 Hz (`PS2X_VIDEO_HZ=60`), limite de 60 no loop do host, duas corridas por etapa. Cada etapa foi medida sobre a anterior.
+
+| Etapa | Corridas (vsync/s) | Quadros de jogo/s |
+|---|---|---:|
+| Ponto de partida (cópia do UNPACK corrigida) | 48,5 / 49,5 | ~24,5 |
+| Menos alocação e menos mutex na thread do jogo | 54,97 / 53,99 | ~27 |
+| + flags do VU0 preguiçosas e caminho rápido de RDRAM (rebuild completo, 640 s) | 56,91 / 56,24 | ~28,3 |
+| **+ um vsync de folga para a thread do VU1** | **59,95 / 59,96** | **~30 (no limitador)** |
+
+O que cada uma mudou:
+
+- **Alocação e mutex:** o perfil mostrava `malloc`, `memmove` e `_Mtx_lock` vindos do buffer da cadeia DMA (um `vector` novo por cadeia) e do escalonador (trava e `deque` nova a cada ponto de verificação). Agora o buffer é reaproveitado e o escalonador só trava quando há evento ou prazo vencido (`ps2_memory.cpp`, `EeScheduler.cpp`).
+- **Código gerado:** `tools/lazy_vu0_mac.py --apply` removeu 8543 de 13891 atualizações do registrador de flags do VU0 que ninguém lia, e as macros `READ*`/`WRITE*` ganharam um caminho direto para a RDRAM (`docs/guest-codegen-opt.md`). O `tools/recomp_cycle.ps1` aplica o passe do MAC em toda recompilação.
+- **Sincronismo:** o EE deixou de esvaziar a fila do VU1 em todo VBlank ([`threading-design.md`](threading-design.md) 10.7.6).
+
+Verificação:
+
+- Oráculo do fluxo GS (8400 vsyncs) idêntico em todas as etapas: md5 `9546272cf3a3984213e77b168ca81dc3`.
+- Cadência: 400 quadros desenhados em 800 vsyncs da cena, todos os intervalos de 2.
+- O ritmo do próprio jogo está em [`frame-pacing.md`](frame-pacing.md): a 50 Hz o teto é 25 quadros/s; 30 exige vídeo a 60 Hz.
+- Uma única cena medida. A 59,95 vsync/s não se sabe quanta folga resta.
+
 ## Como regenerar
 
 ```

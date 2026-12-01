@@ -610,6 +610,36 @@ além do último vetor.
   tempo. A cena passa a bater no limite de 50 Hz do PAL.
 - As pendências 1 e 2 da seção 10.7.4 ficam resolvidas.
 
+### 10.7.6 Sincronismo no VBlank: um vsync de folga (01/12/2026)
+
+Com a cópia corrigida e a thread do jogo mais leve (`docs/relatorio-performance.md`, seção 12), o perfil a 60 Hz
+passou a mostrar **15 % das amostras da thread do jogo dentro de `waitIdle`** (1181 de 8010): o EE esvaziava o anel em
+todo VBlank. Como o jogo entrega um quadro a cada 2 vsyncs, a espera do vsync do meio do quadro impedia as duas
+threads de trabalharem ao mesmo tempo.
+
+**Agora** (`ps2_vu_thread::syncVblank`) o EE espera apenas o que foi publicado **até o VBlank anterior**: a thread VU1
+pode ficar no máximo um vsync atrás. Continuam esperando o anel vazio:
+
+- registradores privilegiados do GS (MMIO e `applyGsDispEnv`, ou seja, a troca de buffer);
+- todo acesso direto do EE ao frontend do GS, à memória da VU1 e ao estado do árbitro.
+
+O fechamento do hash por vsync (oráculo) virou uma mensagem do anel (`MsgVsyncHash`), processada na ordem do
+programa; por isso o oráculo continua valendo neste caminho. `PS2X_VU_VSYNC_SYNC=full` volta ao comportamento antigo.
+
+| Cena 3D, `hw`, vídeo a 60 Hz, duas corridas | vsync/s na janela 7530-7640 | Quadros de jogo/s |
+|---|---|---:|
+| Espera completa no VBlank | 56,91 / 56,24 | ~28,3 |
+| Um vsync de folga | **59,95 / 59,96** (no limitador) | **~30** |
+
+- Oráculo (`profile_scene3d.txt`, 8400 linhas): md5 `9546272cf3a3984213e77b168ca81dc3`, igual ao anterior.
+- Cadência na cena: 400 quadros desenhados em 800 vsyncs (7600 a 8399), todos os intervalos de exatamente 2.
+- Contadores até o vsync 7800: 3 esperas do EE (todas em registradores do GS), 0 ms parado.
+- Imagem: capturas nos mesmos vsyncs com o relógio só do convidado são iguais antes e depois (salvo 6 pixels de ruído
+  da GPU, reproduzidos numa segunda corrida). Em corridas ao vivo (`PS2X_GS_HW_CPUFRAME=1`, 33 capturas de 7602 a 7794,
+  uma do executável anterior e duas do novo) todos os quadros estão completos e a sequência de estados é a mesma;
+  diferenças de pixels entre executáveis têm o mesmo tamanho das diferenças entre duas corridas do mesmo executável.
+  Um retângulo translúcido visto numa captura isolada é a animação de abertura da caixa de diálogo.
+
 ## 11. Fontes consultadas
 
 - Código do runtime em `work/ps2recomp_game/ps2xRuntime` (base PS2Recomp, GPL-3.0), só leitura.
