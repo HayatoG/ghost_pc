@@ -46,7 +46,7 @@ git -C third_party\PS2Recomp checkout FETCH_HEAD
 
 ### Notas sobre algumas mudanças
 
-- `ghost_overrides.cpp`, aplicado por `PS2_REGISTER_GAME_OVERRIDE`, liga funções internas do SDK que não têm HLE (`fioInit`, `fioIoctl`, `_sceCdSCmd`, `_sceCdNCmd`) a handlers genéricos (`ret0`/`ret1`). **Por que aqui e não no TOML do recompilador?** Acrescentar um stub no TOML muda `ps2_recompiled_stubs.h`, que todo arquivo gerado inclui: rebuild completo (~14 min). Um override é um arquivo só (~1 min). Para um novo "muro": uma linha em `kOverrides`.
+- `ghost_overrides.cpp`, aplicado por `PS2_REGISTER_GAME_OVERRIDE`, liga funções internas do SDK que não têm HLE (`fioInit`, `fioIoctl`, `_sceCdSCmd`, `_sceCdNCmd`) a handlers genéricos (`ret0`/`ret1`). **Por que aqui e não no TOML do recompilador?** Acrescentar um stub no TOML muda `ps2_recompiled_stubs.h`, que todo arquivo gerado inclui: rebuild completo (~14 min). Um override é um arquivo só (~1 min). Para um novo "muro": uma linha em `kOverrides`. Com `PS2X_VIDEO_HZ=60`, o mesmo arquivo faz o jogo usar o caminho de 60 Hz dele para o passo de tempo (`docs/frame-pacing.md`).
 - `CMakeLists.txt` reserva **256 MB de pilha** (`/STACK`, opção `PS2X_STACK_RESERVE_MB`): cada chamada do guest é uma chamada C++ aninhada, e a pilha padrão de 1 MB estourava (`0xC00000FD`).
 - `Kernel/EeScheduler.cpp`: o período do vblank vem de `PS2X_VIDEO_HZ`, em vez de fixo em 60 Hz.
 
@@ -56,7 +56,7 @@ git -C third_party\PS2Recomp checkout FETCH_HEAD
 | Variável | Efeito |
 |---|---|
 | `PS2X_TARGET_FPS` | Limite de apresentação do host. Padrão 60; `0` = ilimitado |
-| `PS2X_VIDEO_HZ` | Vblank emulado: `60` (padrão) ou `50` (PAL). O launcher define pela região do `game.toml` |
+| `PS2X_VIDEO_HZ` | Vblank emulado: `60` (padrão) ou `50` (PAL). O launcher define pela região do `game.toml`; `[run.env]` do `game.toml` e o ambiente do usuário vencem. A 60 Hz este jogo roda a 30 quadros/s na velocidade certa |
 | `PS2X_PAD_SCRIPT` | Script do pad virtual (formato em `ps2_virtual_pad.h`; exemplos em `../pad_scripts/`) |
 | `PS2X_PAD_CLOCK` | O que o `<frame>` do script conta: `guest` (padrão) = vsyncs emulados; `host` = quadros do host. Scripts antigos foram escritos para `host`; `bench_menu_guest.txt` é a versão `guest` |
 | `PS2X_FPS_LOG` | CSV `t_s,fps,avg_ms,max_ms,guest_vsync_hz`, uma linha por segundo. O resumo `[perf] ... realtime_pct=` sai no stdout ao encerrar (100% = velocidade real) |

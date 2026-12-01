@@ -12,6 +12,8 @@
 #include "game_overrides.h"
 #include "ps2_log.h"
 #include "ps2_runtime.h"
+#include "ps2_runtime_macros.h"
+#include "ps2_video_clock.h"
 
 #include <iostream>
 
@@ -35,8 +37,47 @@ namespace
         {0x002ADA58u, "ret1", "_sceCdNCmd: same pattern for the CDVD N-command server"},
     };
 
+    // Video timing. The game sets its time step through one function: mode 1 (PAL) stores 50 Hz, any other mode
+    // stores 60 Hz (its own NTSC and 480p setups use 0 and 2). The PAL boot asks for mode 1. When the port runs the
+    // guest vblank at 60 Hz the game would then play 20% too fast, so let it take its NTSC path instead: the time
+    // step, the frame-counted durations and the text timings all follow (see ghost_pc/docs/frame-pacing.md).
+    constexpr uint32_t kSetVideoTimingAddress = 0x001BE010u;
+    constexpr uint32_t kVideoModeNtsc = 0u;
+    constexpr uint32_t kVideoModePal = 1u;
+    constexpr int kArgumentRegister = 4; // $a0
+
+    PS2Runtime::RecompiledFunction g_setVideoTiming = nullptr;
+
+    void setVideoTiming60Hz(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (getRegU32(ctx, kArgumentRegister) == kVideoModePal)
+        {
+            SET_GPR_U32(ctx, kArgumentRegister, kVideoModeNtsc);
+        }
+        g_setVideoTiming(rdram, ctx, runtime);
+    }
+
+    void matchGameTimingToHost(PS2Runtime &runtime)
+    {
+        if (ps2_clock::configuredVideoHz() != 60)
+        {
+            return;
+        }
+        if (!runtime.hasFunction(kSetVideoTimingAddress))
+        {
+            std::cerr << "[ghost_overrides] video timing function not found; the game will run 20% fast at 60 Hz"
+                      << std::endl;
+            return;
+        }
+        g_setVideoTiming = runtime.lookupFunction(kSetVideoTimingAddress);
+        runtime.replaceFunction(kSetVideoTimingAddress, setVideoTiming60Hz);
+        std::cout << "[ghost_overrides] 60 Hz video: game timing follows the game's own 60 Hz path" << std::endl;
+    }
+
     void applyGhostOverrides(PS2Runtime &runtime)
     {
+        matchGameTimingToHost(runtime);
+
         size_t bound = 0;
         for (const AddressOverride &entry : kOverrides)
         {

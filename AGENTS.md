@@ -62,7 +62,7 @@ python -I ../tools/extract_iso.py "<iso>" work MODULES SYSTEM.CNF SLES_530.20
 python -I ../tools/iop_modules.py work/MODULES --json logs/iop_modules.json
 ```
 
-## Estado (atualizado em 30/11/2026; última verificação no jogo em 05/11)
+## Estado (atualizado em 01/12/2026)
 
 - [x] ELF extraído, importado e analisado (7462 funções na primeira análise; 9238 na exportação atual do `ghost.toml`, com as criadas por varredura). crt0 em `0x00100008`; `FUN_001943e0` = provável `main`.
 - [x] Módulos IOP catalogados (`docs/iop-modules.md`); os 9 IRX reais são carregados pelo `ps2xIOP`.
@@ -70,8 +70,8 @@ python -I ../tools/iop_modules.py work/MODULES --json logs/iop_modules.json
 - [x] Contêiner `fpk` (magic `fpk\0`), `V3a` e `zim` documentados (`docs/fpk-format.md`, `docs/v3a-zim-format.md`).
 - [x] Estratégia: **recompilação estática com PS2Recomp** (base fixa e patches em `patches/`).
 - [x] O port passa por boot, menu de idioma, vídeo de abertura, título e cutscenes com legenda, e renderiza a primeira cena 3D de gameplay (04/11).
-- [x] Desempenho: GS por hardware (`PS2X_GS=hw`), VU1 nativo (padrão), cache do disco na RAM, filtro CRT, escala interna. Cena 3D: **49,2 vsync/s** contra 50 (01/12, `PS2X_THREADS=vu` corrigido, padrão no `game.toml`; ~24,6 de 25 quadros/s; seção 10 de `docs/relatorio-performance.md`); eram 29,2 sem a thread e 2,96 no começo. Meta do usuário: **30 quadros/s no jogo**.
-- [ ] **Desempenho (em andamento):** o item (1) de `docs/pcsx2-comparison.md` foi resolvido (cópia quadrática no UNPACK, `docs/threading-design.md` 10.7.5). Para passar de 25 quadros/s: a 60 Hz a cena fica em ~49 vsync/s, limitada pela thread do jogo; restam (4), (5) e o código quente do guest. 30 quadros/s também exige decidir como mudar o ritmo do jogo.
+- [x] Desempenho: GS por hardware (`PS2X_GS=hw`), VU1 nativo (padrão), cache do disco na RAM, filtro CRT, escala interna. Cena 3D com `PS2X_VIDEO_HZ=60`: **59,95 vsync/s = 30 quadros/s** na velocidade certa (01/12, seção 12 de `docs/relatorio-performance.md` e `docs/frame-pacing.md`); eram 49,2 antes da seção 12, 29,2 sem a thread do VU1 (padrão no `game.toml`) e 2,96 no começo. Meta do usuário: **30 quadros/s no jogo**.
+- [ ] **Desempenho:** meta de 30 quadros/s atingida na cena 3D medida a 60 Hz. Falta: decidir se 60 Hz vira o padrão (hoje o launcher usa 50 Hz por ser PAL), conferir vídeos pré-gravados a 60 Hz, medir outras cenas; itens restantes em `docs/pcsx2-comparison.md` (VU0 na thread do jogo, rotinas de colisão em C++ nativo).
 - [ ] Texto e retrato da caixa de diálogo não apareciam na cena 3D em 04/11 (causa não investigada). Brilho do holofote difere no `hw`.
 - [ ] **Som** ausente. Memory card não testado.
 - [ ] Base do PS2Recomp: avaliar o `ccc1655` do upstream (o patch atual não aplica nele).

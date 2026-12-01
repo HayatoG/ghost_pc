@@ -66,6 +66,12 @@ Quem chama (funções de configuração de vídeo, alcançadas por tabela):
 
 Quem lê o modo: `0x00126660` (posição da tela; 0 e 1 seguem o mesmo ramo), `0x0016db14` (limite de 625 ou 525 linhas) e `0x0024cfc0` (no modo 1 multiplica dois tempos lidos de texto por **5/6**, ou seja, dados escritos em quadros de 60 Hz; pelo uso parecem ser legendas, **não confirmado**). Quem lê a frequência inteira (durações de efeitos): `0x00244350`, `0x00244380`, `0x002446ac`, `0x0024546c`, `0x002665cc`, `0x00275ed8`, `0x0027cd44`, `0x00281820`.
 
+## Ajuste aplicado no port (01/12/2026)
+
+`ghost_overrides.cpp` troca `0x001be010` por um envoltório quando `PS2X_VIDEO_HZ=60`: se o jogo pede o modo 1 (PAL), o argumento vira 0 (NTSC) e a função original roda. Nada mais muda; a 50 Hz o envoltório não é instalado. Se o menu de vídeo do jogo pedir PAL de novo, o envoltório vale também.
+
+Verificado na cena 3D: divisor gravado como **60,0** no boot (`PS2X_MEMWATCH`); **59,94 / 59,95 vsync/s** na janela 7530-7640 (~30 quadros/s); oráculo a 50 Hz idêntico; a mesma sequência de eventos (aviso de chamada, abertura da caixa de diálogo, texto) acontece alguns vsyncs mais tarde que sem o ajuste, como esperado com a lógica em tempo real. Não verificado: durações cronometradas contra o console, vídeos pré-gravados e partes do jogo fora dessa cena.
+
 ## O que isso significa para a meta de 30 quadros
 
 - A 50 Hz e intervalo 2 não há como passar de 25.

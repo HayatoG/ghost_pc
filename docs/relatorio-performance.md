@@ -233,6 +233,7 @@ Verificação:
 - Cadência: 400 quadros desenhados em 800 vsyncs da cena, todos os intervalos de 2.
 - O ritmo do próprio jogo está em [`frame-pacing.md`](frame-pacing.md): a 50 Hz o teto é 25 quadros/s; 30 exige vídeo a 60 Hz.
 - Uma única cena medida. A 59,95 vsync/s não se sabe quanta folga resta.
+- A velocidade do jogo a 60 Hz foi corrigida depois (`frame-pacing.md`, "Ajuste aplicado no port"): com o ajuste, 59,94 / 59,95 vsync/s.
 
 ## Como regenerar
 
