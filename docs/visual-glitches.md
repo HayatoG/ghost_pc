@@ -11,7 +11,7 @@ uma rodada anterior em `logs/pcsx2_g`, com o BIOS do usuário, só local). Nenhu
 |---|---|---|---|
 | Franjas verde/magenta em tudo que brilha (lâmpadas do holofote, emblema do peito, bordas claras) | CPU e `hw` | UV de sprite truncado e amostrado no centro do pixel (abaixo) | **corrigido** (01/12) |
 | Halo do holofote mais fraco no `hw` | só `hw` | mistura `Cd·Ad` (fator = alfa do destino sobre 128, até ~2,0) aproximada pela mistura fixa do D3D (alfa/255, até 1,0) | **corrigido** (01/12): mistura no shader (abaixo) |
-| Linha horizontal escura curta em algumas cenas de corte (ex.: `q07500`, linhas 364–365, ~60–80 px) | CPU e `hw` | não investigada | pendente |
+| Linha horizontal escura curta em algumas cenas de corte (ex.: `q07500`, linhas 364–365, ~60–80 px) | CPU e `hw` | **conteúdo do vídeo MPEG** (já está no quadro decodificado); o GS desenha certo | não é defeito do port (falta só conferir com um decodificador de referência) |
 | Faixas e blocos coloridos na água, árvores faltando, "espeto" e cerca soltos no céu, morros incompletos (rota do cais) | CPU e `hw` | `DIRECT` do VIF1 cortado entre blocos de DMA tratado como continuação de imagem; o GIF lia dados como tags (abaixo) | **corrigido** (01/12) |
 
 Capturas do `hw` sem `PS2X_GS_HW_CPUFRAME` (desde 01/12): um `shot` do script do gamepad marca o `Present` daquele vsync
@@ -102,3 +102,24 @@ Verificado: rota longa no `hw` com capturas da GPU: água lisa como no PCSX2, á
 `g09600`, `g15300`), a cerca e o "espeto" soltos no céu somem, morros e prédios completos (`g19200`); o resto da rota igual. Oráculo
 do fluxo do GS determinístico (duas rodadas idênticas; novo md5 `f4e6cffd993a215d2508ecc295bf2de5`, 8400 linhas: muda desde o boot
 porque os pacotes do PATH2 chegam ao frontend sem a tag inventada).
+
+### Linha escura nas cenas de corte (01/12): é do vídeo
+
+A cena do rosto da Major é um vídeo MPEG: cada quadro chega como 840 envios 16×16 CT32 para `TBP 0x31e0` (640×336), vindos
+do HLE de `sceMpeg` com FFmpeg (`Kernel/Stubs/MPEG.cpp`, sem reescala). A linha já está nessa textura, em três trechos de
+1 pixel (linhas 292, 293 e 294 da textura; x 473..639, 106..167 e 0..81), igual em ~20 quadros de vídeo seguidos, com uma
+linha clara paralela ~14 linhas acima (parece a junta do piso, serrilhada na origem). `gsreplay pixeltrace` não acha
+primitiva que escureça esses pixels; um modelo bilinear do GS aplicado à textura bate com o buffer da CPU (erro médio
+0,33/255). A cópia para o display (`lin=0`, v = 0,5 + y·0,875) duplica a linha 319 do buffer em 364–365, por isso ela chama
+atenção. A captura da CPU tinha as linhas em pares (metade da resolução vertical), o que explicava o x diferente entre CPU e
+`hw`. Ferramenta nova: `gsreplay cpudump`. Pendente: decodificar o mesmo quadro com um decodificador de referência.
+
+### CPU mostrava só metade das linhas (01/12)
+
+O jogo usa SMODE2 INT=1/FFMD=0 (modo de campo). O backend de CPU (`applyFieldPresentation`, `gs_cpu_backend.cpp`) mostrava
+um campo só, com cada linha dobrada ("bob"): metade da resolução vertical na janela e nas capturas, e tremor de 1 linha a
+cada vsync. Num monitor progressivo, o fiel é o quadro inteiro ("weave"), que o `hw` já mostrava (o jogo desenha a 30
+quadros/s, os dois campos vêm do mesmo quadro). Agora o padrão é o quadro inteiro; `PS2X_GS_FIELD_BOB=1` volta ao antigo.
+Medido na cena curta (`regress_scene3d.txt`), CPU contra `hw`: q07300 33,2 → 72,9 dB, q07500 36,8 → 74,3 dB, q07564
+40,4 → 47,0 dB, q07628 33,0 → 45,7 dB; pares de linhas iguais na cena 3D: 255 → 0. Só muda a apresentação: o fluxo do GS
+(oráculo) não muda.

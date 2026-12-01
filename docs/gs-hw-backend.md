@@ -405,3 +405,29 @@ memória local na GPU (write-back por compute), herdada do backend ROV.
 8. Back-ends D3D12/Vulkan da `gs_rhi_hw.h` (seção 3) e substituição de texturas por hash (o caminho de textura passa por um ponto
    único — `FetchTexel`/página da cópia GPU — onde um cache por conteúdo pode ser inserido).
 9. Rodar `explore2` e as outras regressões com `PS2X_GS=hw` antes de torná-lo padrão.
+
+## 9. Upscaling: leitura de alvos na resolução interna (01/12)
+
+Com `PS2X_GS_SCALE` > 1 o detalhe se perdia quando o jogo lia um alvo como textura (pós-processamento e a cópia
+`0xA0` -> `0x000` para a exibição): a leitura voltava à memória local em 1x. Agora, só em escala > 1:
+
+- a escolha do alvo usa os texels realmente cobertos pelo sprite (sem a margem de 1 texel), então a cópia para a
+  exibição encontra o alvo;
+- uma textura com outro layout sobre um alvo de cor (PSMT8 lendo bytes de um quadro PSMCT32, vista PSMCT16) lê o alvo
+  pelo endereço (tabelas de swizzle inversas), na resolução interna;
+- sprites com amostragem por ponto tomam o UV no centro do pixel 1x e somam a posição do subpixel;
+- a recarga de uma página que o alvo já tinha preserva o detalhe nos canais que não mudaram.
+
+Os shaders desses caminhos só são compilados em escala > 1 (`GS_SCALED`). Diagnóstico:
+`PS2X_GS_HW_SHOT_FULLRES=<dir>` salva as capturas na resolução interna.
+
+Medido com `gsreplay hwcompare <rec> <escala>` (PSNR do quadro exibido, `fbp` 0x000, contra a CPU em 1x):
+
+| Gravação | 2x antes | 2x depois | 4x antes | 4x depois |
+|---|---|---|---|---|
+| `scene3d_7628_new` | 28,11 | 31,04 | 26,51 | 28,85 |
+| `scene3d_7570` | 31,83 | 36,33 | 30,62 | 34,08 |
+| `sea_9000` (1º present) | 27,09 | 30,31 | 25,66 | 28,45 |
+
+Em 1x as três gravações dão as mesmas linhas por buffer que o binário anterior (`gsreplay_base.exe`). Pendente:
+avaliação visual no jogo em 2x e 4x e custo de desempenho por escala. **[NÃO MEDIDO]**

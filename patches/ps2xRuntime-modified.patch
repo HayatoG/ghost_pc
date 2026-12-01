@@ -7192,10 +7192,10 @@ index cf3ef07..9386856 100644
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-index b3cbd8f..7f8b2ab 100644
+index b3cbd8f..b54834a 100644
 --- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-@@ -1,1980 +1,3756 @@
+@@ -1,1980 +1,3769 @@
 -#include "runtime/gs/gs_cpu_backend.h"
 -#include "runtime/gs/ps2_gs_common.h"
 -#include "runtime/gs/ps2_gs_psmct16.h"
@@ -9914,6 +9914,19 @@ index b3cbd8f..7f8b2ab 100644
 +    GSSmode2State decodeSMode2(uint64_t smode2)
 +    {
 +        return {(smode2 & 0x1ull) != 0ull, ((smode2 >> 1) & 0x1ull) != 0ull};
++    }
++
++    // Field mode (SMODE2 INT=1, FFMD=0): the CRTC reads alternate lines per field and the TV interlaces both, so on a
++    // progressive host the full frame (weave, as the hw backend shows) is the faithful picture. Showing one field with
++    // doubled lines ("bob") halves the vertical resolution and shakes by one line per vsync; PS2X_GS_FIELD_BOB=1
++    // keeps it for comparisons.
++    bool fieldBobRequested()
++    {
++        static const bool bob = [] {
++            const char *v = std::getenv("PS2X_GS_FIELD_BOB");
++            return v && *v && *v != '0';
++        }();
++        return bob;
 +    }
 +
 +    void applyFieldPresentation(std::vector<uint8_t> &pixels, uint32_t width, uint32_t height, bool oddField)
@@ -12816,7 +12829,7 @@ index b3cbd8f..7f8b2ab 100644
 +    PresentationFrame result{};
 +    const GSPmodeState pmode = decodePmode(request.pmode);
 +    const GSSmode2State smode2 = decodeSMode2(request.smode2);
-+    const bool fieldMode = smode2.interlaced && !smode2.frameMode;
++    const bool fieldMode = smode2.interlaced && !smode2.frameMode && fieldBobRequested();
 +    const bool oddField = (request.vsyncTick & 1ull) != 0ull;
 +    const GSFrameReg displayFrame1 = decodeDisplayFrame(request.dispfb1);
 +    const GSFrameReg displayFrame2 = decodeDisplayFrame(request.dispfb2);

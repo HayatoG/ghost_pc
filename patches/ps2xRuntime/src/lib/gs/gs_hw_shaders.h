@@ -22,12 +22,20 @@ namespace gs_hw_shaders
 {
     inline constexpr const char kCommonHlsl[] =
         R"HLSL(
+// GS_SCALED (defined by GSHwBackend::InitGpuLocked): 1 when the internal scale is > 1. The code for
+// the scaled paths (snapped sprite UV, reinterpreted render-target reads, detail-keeping loads) is
+// compiled only then, so the scale-1 programs are the same as before those paths existed.
+#ifndef GS_SCALED
+#define GS_SCALED 0
+#endif
 ByteAddressBuffer gSwz : register(t3);
 
 static const uint kPwShift[8] = {6, 6, 6, 6, 6, 6, 7, 7};
 static const uint kPhShift[8] = {5, 5, 6, 6, 6, 6, 6, 7};
 static const uint kPpb[8] = {64, 64, 128, 128, 128, 128, 256, 512};
 static const uint kSwzOffset[8] = {0, 2048, 4096, 8192, 12288, 16384, 20480, 28672};
+// Inverse tables (in-page address -> x | y << 8) of PSMCT32, PSMCT16, PSMCT16S (BuildSwizzleTables)
+static const uint kInvOffset[3] = {45056, 47104, 51200};
 
 struct PsmInfo { uint fam; uint bits; uint bitOff; uint bytes; uint kind; };
 
@@ -119,9 +127,9 @@ cbuffer Draw : register(b0)
 {
     float4 gXform;   // x 2/W, y 2/H (1x units), z zscale, w zmax
     uint4 cTex0;     // tbp0 of a render-target source (the rest travels in the vertices)
-    uint4 cTex1;     // unused (per primitive, see STATEA/B/C)
+    uint4 cTex1;     // -, -, -, internal scale
     uint4 cMisc;     // -, fogcol, 1 = alpha-test fail pass, blend: kS | dS<<2 | csel<<4 | fix<<8
-    uint4 gSrc;      // source surface: scale, FBMSK bits (F_DSTMASK), -, psm
+    uint4 gSrc;      // source surface: scale, FBMSK bits (F_DSTMASK), base | bw<<16 (F_SRCREINT), psm
 };
 
 // Per-primitive state rebuilt in PSMain from the vertex (same layout the cbuffer used to have):
@@ -144,6 +152,8 @@ static uint4 gMisc;
 #define F_SRCDEPTH 0x200u
 #define F_DSTMASK  0x400u
 #define F_SHBLEND  0x800u
+#define F_SRCREINT 0x1000u
+#define F_SPRITE   0x2000u
 
 Texture2D<float4> gSurf : register(t0);
 ByteAddressBuffer gTex : register(t1);
@@ -173,6 +183,9 @@ static int gSubX = 0; // sub-texel position inside a scale x scale block (render
 static int gSubY = 0;
 static uint gTbp = 0;
 static uint gClutWords = 0;
+static bool gSnap = false;      // point-sampled sprite at scale > 1: UV taken at the 1x pixel (PSMain)
+static float2 gSnapDt = 0.0f;   // texels per 1x pixel along u, v
+static int2 gFragSub = int2(0, 0); // fragment position inside its 1x pixel (scale > 1)
 
 VSOut VSMain(VSIn v)
 {
@@ -232,6 +245,42 @@ uint ReadTexPsm(uint psm, uint block, uint bw, uint x, uint y)
     return DecodeLoaded(info, gTex.Load(a & ~3u), a, shift);
 }
 
+// Texel of a texture whose memory is held by a colour render target with another layout (scale > 1,
+// F_SRCREINT; e.g. PSMT8 reading the bytes of a PSMCT32 frame, a PSMCT16 view of a PSMCT32 target).
+// The texel's byte address is mapped back to the target pixel that holds it (inverse swizzle of the
+// target's format), that pixel is read at the internal resolution at this fragment's sub-position in
+// its 1x pixel, re-encoded as in memory (as the write-back would store it) and the texel's bits are
+// extracted. Same result as the write-back + memory read at 1x, without dropping the sub-pixels.
+// (Idea as in PCSX2's channel shuffles / texture shuffles, GSRendererHW, done here by address.)
+uint ReadReinterpreted(uint tpsm, uint tbw, uint su, uint sv)
+{
+    PsmInfo ti = GetPsmInfo(tpsm);
+    uint shift;
+    uint a = ByteAddress(ti, gTbp, tbw, su, sv, shift);
+    uint rpsm = gSrc.w;
+    bool r16 = (rpsm == 0x02u || rpsm == 0x0Au);
+    uint inv = (rpsm == 0x0Au) ? kInvOffset[2] : (r16 ? kInvOffset[1] : kInvOffset[0]);
+    uint ebytes = r16 ? 2u : 4u;
+    uint perPage = r16 ? 4096u : 2048u;
+    uint elem = a / ebytes;
+    uint xy = SwizzleEntry(inv + (elem % perPage));
+    uint rbase = gSrc.z & 0xFFFFu;
+    uint rbw = max(gSrc.z >> 16, 1u);
+    uint rel = ((elem / perPage) - (rbase >> 5)) & 511u;
+    int px = (int)((rel % rbw) * 64u + (xy & 0xFFu));
+    int py = (int)((rel / rbw) * (r16 ? 64u : 32u) + (xy >> 8));
+    int s = (int)gSrc.x;
+    uint c = PackColor(gSurf.Load(int3(px * s + gFragSub.x, py * s + gFragSub.y, 0)));
+    if (r16) c = Rgba8888To5551(c);
+    uint inElem = (a % ebytes) * 8u;
+    if (ti.kind == 0u) return c;
+    if (ti.kind == 1u) return c & 0x00FFFFFFu;
+    if (ti.kind == 2u) return (c >> inElem) & 0xFFFFu;
+    uint b = (c >> inElem) & 0xFFu;
+    if (ti.kind == 3u) return b;
+    return (b >> shift) & 0x0Fu;
+}
+
 // Texel (su, sv) in texture space, wrap already applied.
 uint FetchTexel(int su, int sv)
 {
@@ -248,7 +297,13 @@ uint FetchTexel(int su, int sv)
     uint tbw = gTex0.y & 0xFFu;
     uint cpsm = (gTex0.y >> 16) & 0xFFu;
     uint csm = gTex0.y >> 24;
-    uint raw = ReadTexPsm(tpsm, gTbp, tbw, (uint)su, (uint)sv);
+    uint raw;
+#if GS_SCALED
+    if ((gMisc.x & F_SRCREINT) != 0u)
+        raw = ReadReinterpreted(tpsm, tbw, (uint)su, (uint)sv);
+    else
+#endif
+        raw = ReadTexPsm(tpsm, gTbp, tbw, (uint)su, (uint)sv);
     if (tpsm == 0x00u || tpsm == 0x30u || tpsm == 0x01u || tpsm == 0x31u)
         return ApplyTexa(gTex1.z, tpsm & 0x0Fu, raw);
     if (tpsm == 0x02u || tpsm == 0x0Au || tpsm == 0x32u || tpsm == 0x3Au)
@@ -274,7 +329,9 @@ uint FetchTexel(int su, int sv)
         return ApplyTexa(gTex1.z, 0x02u, Rgba5551To8888(ClutEntry(ci)));
     return 0xFFFF00FFu;
 }
-
+)HLSL"
+        // split: MSVC limits one string literal piece to ~16 KiB (C2026)
+        R"HLSL(
 uint SampleTexel(int su, int sv)
 {
     int texW = (int)(gTex0.z & 0xFFFFu);
@@ -334,8 +391,30 @@ uint SampleTextureScaled(float texUf, float texVf, int s)
     return result;
 }
 
+// Tap on the scaled grid for a point-sampled sprite whose UV t was taken at the 1x pixel (gSnap):
+// the 1x texel the GS picks, plus where the fragment sits inside the 1x pixel mapped through the
+// texels-per-pixel ratio dt. Minification and 1:1 (|dt| >= 1) anchor at the start of the texel, so the
+// half-texel offsets games put in sprite UVs never move a sub-pixel into a neighbouring texel (the
+// fringes of PCSX2's "half pixel offset" problem); magnification keeps the sub-texel position.
+int SnappedTap(float t, float dt, int k, int s)
+{
+    if (abs(dt) >= 1.0f)
+    {
+        int off = (int)floor(abs(dt) * ((float)k + 0.5f));
+        return (int)t * s + ((dt >= 0.0f) ? off : (s - 1 - off));
+    }
+    return (int)floor(t * (float)s + dt * ((float)k + 0.5f));
+}
+
 uint SampleTexture(float texUf, float texVf)
 {
+#if GS_SCALED
+    if (gSnap && (gMisc.x & F_SRCSURF) != 0u)
+    {
+        int s = (int)gSrc.x;
+        return SampleScaledTap(SnappedTap(texUf, gSnapDt.x, gFragSub.x, s), SnappedTap(texVf, gSnapDt.y, gFragSub.y, s), s);
+    }
+#endif
     if ((gMisc.x & F_SRCSURF) != 0u && gSrc.x > 1u)
         return SampleTextureScaled(texUf, texVf, (int)gSrc.x);
     if ((gMisc.x & F_LINEAR) == 0u)
@@ -409,6 +488,18 @@ PSOut PSMain(VSOut input)
     uint flags = gMisc.x;
     gTbp = input.tex & 0x3FFFu;
     gClutWords = (input.tex >> 14) * 256u;
+    // Scale > 1: UV gradient per scaled pixel (sprites: the plane of the quad; the branch is on a
+    // constant, uniform for the derivatives) and the fragment's position inside its 1x pixel.
+#if GS_SCALED
+    float2 dUV = float2(0.0f, 0.0f);
+    int sc = (int)cTex1.w;
+    [branch] if (sc > 1)
+    {
+        dUV = float2(ddx(input.stq.x), ddy(input.stq.y));
+        int2 pix = int2(input.pos.xy);
+        gFragSub = pix - (pix / sc) * sc;
+    }
+#endif
     float4 cf = input.color;
     uint4 c = uint4(ClampU8((int)cf.r), ClampU8((int)cf.g), ClampU8((int)cf.b), ClampU8((int)cf.a));
     if ((flags & F_TME) != 0u)
@@ -427,6 +518,21 @@ PSOut PSMain(VSOut input)
         {
             u = input.stq.x;
             v = input.stq.y;
+#if GS_SCALED
+            if (sc > 1 && (flags & (F_SPRITE | F_LINEAR)) == F_SPRITE)
+            {
+                // Point-sampled sprite at scale > 1: the GS picks one texel per 1x pixel (UV at the
+                // pixel's integer coordinate, gs_sprite_uv.h). Take the UV at the centre of the 1x pixel
+                // (the value the 1x draw sees) instead of at the sub-pixel, so every sub-pixel reads the
+                // texel 1x reads (PSMT8 row tricks, half-texel UV offsets); SampleTexture adds the
+                // sub-pixel offset when the texture is a render target.
+                float2 corr = (float)sc * 0.5f - float2(gFragSub) - 0.5f;
+                u += dUV.x * corr.x;
+                v += dUV.y * corr.y;
+                gSnap = true;
+                gSnapDt = dUV * (float)sc;
+            }
+#endif
             if ((flags & F_UVROUND) != 0u)
             {
                 u = (float)clamp((int)(u * 16.0f + 0.5f), 0, 0xFFFF) / 16.0f;
@@ -527,6 +633,7 @@ cbuffer Xfer : register(b0)
     uint4 gR;      // rect x, y, w, h (1x pixels)
     float4 gZ;     // zscale, 1/zscale
     uint4 gM0, gM1, gM2, gM3; // page mask (512 bits)
+    uint4 gN0, gN1, gN2, gN3; // load: pages merged with the target's previous texels (copy on t0)
 };
 
 Texture2D<float4> gColor : register(t0);
@@ -582,13 +689,37 @@ void CSWriteback(uint3 id : SV_DispatchThreadID)
     StoreWord(info, addr, value);
 }
 
-uint LoadRaw(uint x, uint y, out PsmInfo info, out bool inMask)
+uint LoadRaw(uint x, uint y, out PsmInfo info, out bool inMask, out uint page)
 {
     info = GetPsmInfo(gA.z);
     uint shift;
     uint addr = ByteAddress(info, gA.x, gA.y, x, y, shift);
-    inMask = PageInMask(gM0, gM1, gM2, gM3, addr >> 13);
+    page = addr >> 13;
+    inMask = PageInMask(gM0, gM1, gM2, gM3, page);
     return DecodeLoaded(info, gVramIn.Load(addr & ~3u), addr, shift);
+}
+
+// Scale > 1 reload of a page this target held before (only bit-masked draws of another target changed
+// it since): per channel, a channel whose 1x value differs from the target's own top-left texel (what
+// its last write-back stored) takes the new value, the others keep each texel's previous value. A
+// PSMCT16 view that rewrote only the alpha bits of a PSMCT32 frame then leaves its colour detail intact.
+uint MergeDetail(PsmInfo info, uint value, uint oldSub, uint oldTl)
+{
+    uint changed = value ^ oldTl;
+    if (info.kind == 2u)
+    {
+        // 16-bit target: compare in 5:5:5:1, the precision memory holds
+        uint d16 = Rgba8888To5551(value) ^ Rgba8888To5551(oldTl);
+        changed = ((d16 & 0x001Fu) != 0u ? 0x000000FFu : 0u) | ((d16 & 0x03E0u) != 0u ? 0x0000FF00u : 0u) |
+                  ((d16 & 0x7C00u) != 0u ? 0x00FF0000u : 0u) | ((d16 & 0x8000u) != 0u ? 0xFF000000u : 0u);
+    }
+    uint keep = 0u;
+    [unroll] for (uint ch = 0u; ch < 4u; ++ch)
+    {
+        uint m = 0xFFu << (ch * 8u);
+        keep |= ((changed & m) == 0u) ? m : 0u;
+    }
+    return (value & ~keep) | (oldSub & keep);
 }
 
 [numthreads(8, 8, 1)]
@@ -599,11 +730,17 @@ void CSLoadColor(uint3 id : SV_DispatchThreadID)
     uint x = gR.x + id.x / s, y = gR.y + id.y / s;
     PsmInfo info;
     bool inMask;
-    uint raw = LoadRaw(x, y, info, inMask);
+    uint page;
+    uint raw = LoadRaw(x, y, info, inMask, page);
     if (!inMask) return;
     if (info.kind == 2u) raw = Rgba5551To8888(raw);
     else if (info.kind == 1u) raw = (raw & 0x00FFFFFFu) | 0x80000000u;
-    gOut[uint2(gR.x * s + id.x, gR.y * s + id.y)] = UnpackColor(raw);
+    uint2 dst = uint2(gR.x * s + id.x, gR.y * s + id.y);
+#if GS_SCALED
+    if (s > 1u && PageInMask(gN0, gN1, gN2, gN3, page))
+        raw = MergeDetail(info, raw, PackColor(gColor.Load(int3(dst, 0))), PackColor(gColor.Load(int3(x * s, y * s, 0))));
+#endif
+    gOut[dst] = UnpackColor(raw);
 }
 
 struct VSOut { float4 pos : SV_Position; };
@@ -624,7 +761,8 @@ float PSLoadDepth(VSOut input) : SV_Depth
     uint x = (uint)input.pos.x / s, y = (uint)input.pos.y / s;
     PsmInfo info;
     bool inMask;
-    uint raw = LoadRaw(x, y, info, inMask);
+    uint page;
+    uint raw = LoadRaw(x, y, info, inMask, page);
     if (!inMask) discard;
     return (float)raw * gZ.x;
 }

@@ -313,6 +313,7 @@ float4 PSMain(VSOut i) : SV_Target { return float4(gSource.Sample(gSampler, i.uv
         private:
             static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
             bool CreateOutputWindow(const GfxDeviceConfig &config, std::string &error);
+            void ToggleFullscreen();
             bool CreateSwapchain(std::string &error);
             bool CreateBackbufferView();
             bool WriteConstants(const void *data, uint32_t size, ID3D11Buffer **outBuffer, UINT &firstConstant, UINT &numConstants);
@@ -327,6 +328,10 @@ float4 PSMain(VSOut i) : SV_Target { return float4(gSource.Sample(gSampler, i.uv
             HWND m_hwnd = nullptr;
             bool m_windowClosed = false;
             bool m_resizePending = false;
+            // Borderless fullscreen (PS2X_FULLSCREEN=1, Alt+Enter, F11): the window covers its monitor; the swapchain
+            // follows through WM_SIZE and PresentSurface keeps the 4:3 letterbox.
+            bool m_fullscreen = false;
+            WINDOWPLACEMENT m_windowedPlacement{sizeof(WINDOWPLACEMENT)};
 
             ComPtr<ID3D11Device> m_device;
             ComPtr<ID3D11DeviceContext> m_context;
@@ -381,10 +386,30 @@ float4 PSMain(VSOut i) : SV_Target { return float4(gSource.Sample(gSampler, i.uv
             switch (msg)
             {
             case WM_KEYDOWN:
+                if (primary && wParam == VK_F11 && (lParam & (1 << 30)) == 0)
+                {
+                    self->ToggleFullscreen();
+                    return 0;
+                }
+                [[fallthrough]];
             case WM_KEYUP:
                 if (primary)
                     ps2_host_window::setBackendKey(ToHostKey(wParam, lParam), msg == WM_KEYDOWN);
                 return 0;
+            case WM_SYSKEYDOWN:
+                if (primary && wParam == VK_RETURN && (lParam & (1 << 29)) != 0 && (lParam & (1 << 30)) == 0)
+                {
+                    self->ToggleFullscreen(); // Alt+Enter (DXGI's own handling is off: MakeWindowAssociation)
+                    return 0;
+                }
+                return DefWindowProcW(hwnd, msg, wParam, lParam);
+            case WM_SETCURSOR:
+                if (self && self->m_fullscreen && LOWORD(lParam) == HTCLIENT)
+                {
+                    SetCursor(nullptr); // no mouse pointer over the game in fullscreen
+                    return TRUE;
+                }
+                return DefWindowProcW(hwnd, msg, wParam, lParam);
             case WM_KILLFOCUS:
                 if (primary)
                     ps2_host_window::releaseBackendKeys();
@@ -435,9 +460,42 @@ float4 PSMain(VSOut i) : SV_Target { return float4(gSource.Sample(gSampler, i.uv
             {
                 ShowWindow(m_hwnd, config.primaryWindow ? SW_SHOW : SW_SHOWNOACTIVATE);
                 if (config.primaryWindow)
+                {
                     SetForegroundWindow(m_hwnd);
+                    const char *fullscreen = std::getenv("PS2X_FULLSCREEN");
+                    if (fullscreen && fullscreen[0] == '1')
+                        ToggleFullscreen();
+                }
             }
             return true;
+        }
+
+        // Borderless window over the whole monitor and back (keeps the windowed placement to restore it).
+        void D3D11GfxDevice::ToggleFullscreen()
+        {
+            const LONG style = GetWindowLongW(m_hwnd, GWL_STYLE);
+            if (!m_fullscreen)
+            {
+                MONITORINFO monitor{sizeof(MONITORINFO)};
+                if (!GetWindowPlacement(m_hwnd, &m_windowedPlacement) ||
+                    !GetMonitorInfoW(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTOPRIMARY), &monitor))
+                    return;
+                SetWindowLongW(m_hwnd, GWL_STYLE, style & ~WS_OVERLAPPEDWINDOW);
+                const RECT &r = monitor.rcMonitor;
+                SetWindowPos(m_hwnd, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                             SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+            }
+            else
+            {
+                SetWindowLongW(m_hwnd, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
+                SetWindowPlacement(m_hwnd, &m_windowedPlacement);
+                SetWindowPos(m_hwnd, nullptr, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+            }
+            m_fullscreen = !m_fullscreen;
+            m_resizePending = true;
+            std::printf("[gs-hw] fullscreen=%d\n", m_fullscreen ? 1 : 0);
+            std::fflush(stdout);
         }
 
         bool D3D11GfxDevice::CreateBackbufferView()
