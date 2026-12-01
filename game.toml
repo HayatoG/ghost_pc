@@ -24,6 +24,9 @@ args = ["{elf}"]
 [run.env]
 # Padrões do runtime; sobrescreva por linha de comando (--fps, --pad-script, --fps-log).
 PS2X_TARGET_FPS = "60"
+# VU1 em thread propria: a cena 3D vai de ~15 para ~25 quadros/s (docs/threading-design.md, 10.7.5).
+# Para desligar: --threads off ou "threads = off" no launcher.cfg.
+PS2X_THREADS = "vu"
 
 [art]
 # Janela do launcher (ps2launch-gui): ponto da capa local (artwork/capsule_vertical.png, nao
