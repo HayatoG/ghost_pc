@@ -24,25 +24,31 @@ ghost_pc/
 ├─ *.iso              # dump — NÃO versionado
 ├─ work/              # extraído do dump (ELF, IRX…) — NÃO versionado
 ├─ logs/              # logs das ferramentas — conteúdo NÃO versionado
-├─ docs/              # notas de RE deste jogo (módulos IOP, símbolos, formatos, mapa de memória)
+├─ docs/              # notas de RE e de desempenho deste jogo
+├─ patches/           # alterações ao PS2Recomp sobre um commit fixo (patches/README.md)
+├─ recomp/            # ghost.toml versionado (nomes e endereços; caminhos relativos)
+├─ pad_scripts/       # scripts do gamepad virtual
+├─ tools/             # ferramentas só deste jogo
 ├─ src/               # código decompilado/reescrito e camada de port deste jogo
 └─ launcher/          # launcher deste jogo
 ```
 
+`mc0/`, `mc1/` (saves), `shots/`, `artwork/` e `launcher.cfg` são locais e ficam fora do git.
+
 ## Launcher (regra 5)
 
-`game.toml` (neste diretório) descreve o jogo para o launcher genérico da raiz: serial, sha256 do ELF de boot, arquivos a extrair e, quando o port existir, o executável. Comandos (da raiz do repo):
+`game.toml` (neste diretório) descreve o jogo para o launcher genérico da raiz: serial, sha256 do ELF de boot, arquivos a extrair e o executável do port (`[run]`). O launcher em uso é o **`ps2launch` (Rust)**; o `launcher/ps2launcher.py` fica como protótipo. Comandos (da raiz do repo):
 
 ```
-python -I launcher/ps2launcher.py info    --game ghost_pc
-python -I launcher/ps2launcher.py verify  --game ghost_pc   # exige o dump original (serial + hash)
-python -I launcher/ps2launcher.py extract --game ghost_pc   # SYSTEM.CNF, SLES_530.20, MODULES -> work/
-python -I launcher/ps2launcher.py run     --game ghost_pc   # verify + extract + inicia o port (precisa de [run].executable)
+launcher-rs\target\release\ps2launch.exe verify  --game ghost_pc   # exige o dump original (serial + hash)
+launcher-rs\target\release\ps2launch.exe extract --game ghost_pc   # SYSTEM.CNF, SLES_530.20, MODULES, .BIN -> work/
+launcher-rs\target\release\ps2launch.exe run     --game ghost_pc   # verify + extract + inicia o port
+launcher-rs\target\release\ps2launch-gui.exe     --game ghost_pc   # janela
 ```
 
-Logs em `logs/launcher_<data>.log` e `logs/run_<data>.log`. Preencher `[run]` quando o runtime estiver construído.
+Logs em `logs/launcher_<data>.log` e `logs/run_<data>.log`.
 
-### Launcher em Rust e opcoes de execucao
+### Opcoes de execucao
 
 `launcher-rs/` (`ps2launch` CLI, `ps2launch-gui`) le `launcher.cfg` e exporta variaveis `PS2X_*` ao runtime. Precedencia: **linha de comando > ambiente do processo > `launcher.cfg` > `game.toml`**. Padrao (perfil `recommended`): `hw`, escala 1, CRT desligado, cache automatico; `deck` = `cpu-thread`; `original` = `cpu` serial. Renderizadores: `hw` (GPU em thread, o mais rapido), `cpu-thread`, `cpu`; avancado `d3d11`, `hw-serial`, `cpu-bands`. Opcoes (tabela completa em `launcher-rs/README.md`): `--renderer` (`PS2X_GS`), `--internal-scale 1..8` (`PS2X_GS_SCALE`, so hw), `--crt [off|suave|medio|forte]` + `--crt-strength 0..100` (`PS2X_POSTFX_CRT`/`_STRENGTH`), `--vfs-cache-mb N` (`PS2X_VFS_CACHE_MB`, 0 desliga, ausente = automatico), `--bands N|auto|off` (`PS2X_GS_BANDS`, so cpu-thread/cpu-bands, nunca com hw), `--queue-kb N` (`PS2X_GS_QUEUE_KB`), `--vsync` (efeito confirmado em hw/hw-serial/d3d11), `--hw-cpuframe` (`PS2X_GS_HW_CPUFRAME=1`, capturas, lento, so hw), `--threads off|vu|vu-verify|iop` (`PS2X_THREADS`, experimental, so exportado se != off), `--hw-workers N` (`PS2X_GS_HW_WORKERS`, so hw; 0 desliga), `--fps`/`--fps-limit`, `--widescreen` (`PS2X_WIDESCREEN`, planejado, sem efeito). Se o `hw` nao iniciar o runtime loga `[gs-hw] ... using cpu`; o launcher avisa e o CLI tenta `cpu-thread` se o hw fechar com erro nos primeiros 20 s. O launcher registra RAM/VRAM no log e avisa (sem bloquear) em escala > 2 ou cache grande com pouca memoria. A aba Imagem da janela expoe tudo isso.
 
@@ -56,15 +62,17 @@ python -I ../tools/extract_iso.py "<iso>" work MODULES SYSTEM.CNF SLES_530.20
 python -I ../tools/iop_modules.py work/MODULES --json logs/iop_modules.json
 ```
 
-## Estado
+## Estado (atualizado em 30/11/2026; última verificação no jogo em 05/11)
 
-- [x] ELF extraído, importado e analisado (7462 funções). crt0 em `0x00100008`; `FUN_001943e0` = provável `main`.
-- [x] Módulos IOP catalogados (`docs/iop-modules.md`).
-- [x] Nomes do SDK: 168 funções em `docs/symbols.csv` (alta/média/baixa confiança); aplicados também no projeto headless `work/ghidra_project`.
-- [x] Os `.BIN` grandes usam um contêiner `fpk` (magic `fpk\0`, tabela de entradas com offset/tamanho alinhados a 0x800) — parser e doc em andamento (`tools/fpk.py`, `docs/fpk-format.md`).
-- [x] **O jogo roda no port (03/11, ~05:20)**: boot do IOP, `fioInit`/CD ok, interrupções de DMA ok (latch), display configurado, **menu de idioma e abertura hexagonal desenhados**, **gamepad virtual funcional** (o pad anuncia DualShock). Sem alvos ausentes após a varredura de ponteiros (349 funções novas). Ver `docs/ps2recomp-spike.md` (rodadas 3–6) e `docs/gs-optimization.md`.
-- [x] Desempenho medido (relógio do jogo vs. 50 Hz PAL): menu ~81% (era 42%), telas intermediárias 61–68%, **cena hexagonal 46%** (22,9 Hz). Gargalo = rasterizador de GS em software (98% do tempo da `GameThread`); código recompilado <0,5%.
-- [ ] Otimizar o GS na cena hexagonal (meta ≥35 Hz, ideal 50); depois explorar as telas seguintes com o pad virtual (`pad_scripts/explore2.txt`) e tratar novos "muros" (ciclo: `tools/recomp_cycle.ps1 -PointerScan`, `PS2X_MISSING_LOG`).
-- [ ] Decompilar `EZSOUND.IRX` (middleware da Cavia) e confirmar ordem de carga dos módulos por xref (em andamento: `docs/iop-boot.md`).
-- [ ] Spike do PS2Recomp: exportação pronta (`work/recomp/ghost.toml`), **compilação pausada**; ver `docs/ps2recomp-spike.md`.
+- [x] ELF extraído, importado e analisado (7462 funções na primeira análise; 9238 na exportação atual do `ghost.toml`, com as criadas por varredura). crt0 em `0x00100008`; `FUN_001943e0` = provável `main`.
+- [x] Módulos IOP catalogados (`docs/iop-modules.md`); os 9 IRX reais são carregados pelo `ps2xIOP`.
+- [x] Nomes do SDK: 168 funções em `docs/symbols.csv` (alta/média/baixa confiança), mais `symbols_fio.csv`, `symbols_iop.csv` e `symbols_sdk2.csv`.
+- [x] Contêiner `fpk` (magic `fpk\0`), `V3a` e `zim` documentados (`docs/fpk-format.md`, `docs/v3a-zim-format.md`).
+- [x] Estratégia: **recompilação estática com PS2Recomp** (base fixa e patches em `patches/`).
+- [x] O port passa por boot, menu de idioma, vídeo de abertura, título e cutscenes com legenda, e renderiza a primeira cena 3D de gameplay (04/11).
+- [x] Desempenho: GS por hardware (`PS2X_GS=hw`), VU1 nativo (padrão), cache do disco na RAM, filtro CRT, escala interna. Cena 3D: **28,3 vsync/s** contra 50 (05/11, `docs/relatorio-performance.md`); eram 2,96.
+- [ ] **Desempenho (em andamento):** ordem de `docs/pcsx2-comparison.md`: (1) causa da espera de ~168 ms por vsync na thread do VU1 (ETW/WPR); (3) MPG idêntico não invalida; (2+11) VU1 em thread como no MTVU; (4) flags mortas no VU1 nativo; (5) acesso direto à RDRAM no código gerado.
+- [ ] Texto e retrato da caixa de diálogo não apareciam na cena 3D em 04/11 (causa não investigada). Brilho do holofote difere no `hw`.
+- [ ] **Som** ausente. Memory card não testado.
+- [ ] Base do PS2Recomp: avaliar o `ccc1655` do upstream (o patch atual não aplica nele).
 - Atenção: um agente atribuiu a engine à "Sega/Production I.G."; **não confirmado** (a pesquisa aponta a Cavia como desenvolvedora). Namespaces vistos nas strings: `abes` (cena, partículas, câmera) e `Stacom` (jogo).

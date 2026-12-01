@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="302" viewBox="0 0 820 302" role="img" aria-labelledby="t d">
-<title id="t">Tempo de parede para executar o mesmo pad script (scene3d)</title><desc id="d">Mesma sequencia (cerca de 7715 vsync) do boot ate o fim da cena 3D. Menor e melhor.</desc>
+<title id="t">Tempo de parede para executar o mesmo pad script (regress_scene3d)</title><desc id="d">Mesma sequencia (cerca de 7715 vsync) do boot ate o fim da cena 3D. Menor e melhor.</desc>
 <style>
 .t{font:600 18px system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;fill:#57606a} .s{font:13px system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;fill:#6e7781}
 .l{font:13px system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;fill:#57606a} .v{font:600 13px system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;fill:#57606a}
@@ -8,7 +8,7 @@
 .pend{fill:none;stroke:#8c959f;stroke-width:1.5;stroke-dasharray:5 4}
 @media (prefers-color-scheme: dark){.t,.l,.v{fill:#c9d1d9} .s,.p{fill:#8b949e}}
 </style>
-<text x="20.0" y="28.0" class="t" text-anchor="start" >Tempo de parede para executar o mesmo pad script (scene3d)</text>
+<text x="20.0" y="28.0" class="t" text-anchor="start" >Tempo de parede para executar o mesmo pad script (regress_scene3d)</text>
 <text x="20.0" y="48.0" class="s" text-anchor="start" >Mesma sequencia (cerca de 7715 vsync) do boot ate o fim da cena 3D. Menor e melhor.</text>
 <rect x="20.0" y="59.0" width="14" height="14" rx="3" fill="#0072B2"/>
 <text x="40.0" y="70.0" class="l" text-anchor="start" >Antes</text>
@@ -26,16 +26,16 @@
 <rect x="300.0" y="105" width="409.5" height="22" rx="3" fill="#0072B2"><title>Baseline CPU: 289 s</title></rect>
 <text x="715.5" y="120.0" class="v" text-anchor="start" >289 s</text>
 <text x="290.0" y="156.0" class="l" text-anchor="end" >CPU serial</text>
-<rect x="300.0" y="141" width="253.1" height="22" rx="3" fill="#E69F00"><title>CPU serial: 179 s</title></rect>
-<text x="559.1" y="156.0" class="v" text-anchor="start" >179 s</text>
+<rect x="300.0" y="141" width="248.7" height="22" rx="3" fill="#E69F00"><title>CPU serial: 176 s</title></rect>
+<text x="554.7" y="156.0" class="v" text-anchor="start" >176 s</text>
 <text x="290.0" y="192.0" class="l" text-anchor="end" >CPU em faixas</text>
-<rect x="300.0" y="177" width="228.8" height="22" rx="3" fill="#E69F00"><title>CPU em faixas: 162 s</title></rect>
-<text x="534.8" y="192.0" class="v" text-anchor="start" >162 s</text>
+<rect x="300.0" y="177" width="229.5" height="22" rx="3" fill="#E69F00"><title>CPU em faixas: 162 s</title></rect>
+<text x="535.5" y="192.0" class="v" text-anchor="start" >162 s</text>
 <text x="290.0" y="228.0" class="l" text-anchor="end" >GS hardware (thread)</text>
-<rect x="300.0" y="213" width="227.8" height="22" rx="3" fill="#E69F00"><title>GS hardware (thread): 161 s</title></rect>
-<text x="533.8" y="228.0" class="v" text-anchor="start" >161 s</text>
+<rect x="300.0" y="213" width="225.2" height="22" rx="3" fill="#E69F00"><title>GS hardware (thread): 159 s</title></rect>
+<text x="531.2" y="228.0" class="v" text-anchor="start" >159 s</text>
 <text x="290.0" y="264.0" class="l" text-anchor="end" >GS hardware serial</text>
-<rect x="300.0" y="249" width="228.5" height="22" rx="3" fill="#E69F00"><title>GS hardware serial: 161 s</title></rect>
-<text x="534.5" y="264.0" class="v" text-anchor="start" >161 s</text>
+<rect x="300.0" y="249" width="228.2" height="22" rx="3" fill="#E69F00"><title>GS hardware serial: 161 s</title></rect>
+<text x="534.2" y="264.0" class="v" text-anchor="start" >161 s</text>
 <line x1="300.0" x2="300.0" y1="98" y2="278" class="ax"/>
 </svg>

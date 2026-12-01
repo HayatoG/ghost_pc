@@ -6,7 +6,7 @@
 >
 > **EN:** this project is only a case study, personal research into static recompilation and reverse engineering, not a product. Development will only continue in my available time, when possible: no deadlines, no guarantee of completion and no support.
 
-Port do jogo (PS2, versão Europa `SLES_530.20`) por recompilação estática. Repositório do jogo; a base genérica está em **ps2_recomp** (`HayatoG/ps2_recomp`).
+Port do jogo (PS2, versão Europa `SLES_530.20`) por recompilação estática. Repositório do jogo; a base genérica está em **ps2_recomp** (`HayatoG/ps2_recomp`), clonada na pasta que contém esta.
 
 > **Público e sem conteúdo do jogo.** Nada de ISO, ELF, texturas, áudio ou vídeo: só código, patches, notas de engenharia reversa (endereços, nomes, formatos) e scripts. É preciso o **dump original** (`*.iso` nesta pasta); o launcher confere serial e sha256 do ELF de boot.
 
@@ -15,18 +15,31 @@ Port do jogo (PS2, versão Europa `SLES_530.20`) por recompilação estática. R
 |---|---|
 | `AGENTS.md` | Alvo, layout, estado e como rodar as ferramentas |
 | `game.toml` | Configuração do launcher (serial, hash do ELF, arquivos a extrair, executável, região PAL) |
-| `docs/` | Notas de RE: módulos IOP, sequência de boot do IOP, contêiner `fpk`, `V3a` e `zim`, nomes de funções (`symbols*.csv`), spike do PS2Recomp |
-| `patches/` | Alterações ao runtime do PS2Recomp (pad virtual, medidor de FPS, capturas de tela, vblank por região, opção sem LTCG, registro de alvos ausentes) |
-| `pad_scripts/` | Scripts de entrada do gamepad virtual (por quadro) |
+| `recomp/ghost.toml` | Configuração do recompilador `ps2_recomp` (nomes e endereços; caminhos relativos) |
+| `docs/` | Notas de RE e de desempenho: módulos IOP, boot do IOP, contêiner `fpk`, `V3a` e `zim`, nomes de funções (`symbols*.csv`), GS, VU1, IOP, threads |
+| `patches/` | Alterações ao PS2Recomp (runtime, recompilador, IOP), sobre um commit fixo; ver `patches/README.md` |
+| `pad_scripts/` | Scripts de entrada do gamepad virtual |
+| `tools/` | Ferramentas só deste jogo: relatório, regressão visual, sincronização dos patches, replay do GS |
 
-## Como rodar (a partir da raiz do repositório genérico)
+## Como rodar
+
+O launcher é o `ps2launch` (Rust), da base genérica. Ele não compila o port: o executável apontado em `game.toml` precisa existir (como construir: `patches/README.md`). A partir da raiz do repositório genérico:
+
 ```
-python -I launcher/ps2launcher.py verify --game ghost_pc
-python -I launcher/ps2launcher.py run --game ghost_pc --fps 60 --pad-script ghost_pc/pad_scripts/smoke.txt --shot-dir ghost_pc/logs/shots
+cargo build --release --features gui --manifest-path launcher-rs\Cargo.toml
+launcher-rs\target\release\ps2launch.exe verify --game ghost_pc
+launcher-rs\target\release\ps2launch.exe run --game ghost_pc
+launcher-rs\target\release\ps2launch-gui.exe --game ghost_pc
 ```
 
-## Estado
-O recompilador converte o ELF inteiro e o runtime abre a janela, mas o jogo **ainda não desenha** (quadro magenta). Detalhes e próximos passos em `AGENTS.md` e `docs/ps2recomp-spike.md`.
+Com gamepad virtual e capturas: acrescente `--pad-script ghost_pc\pad_scripts\smoke.txt --shot-dir ghost_pc\logs\shots`. No renderizador padrão (`hw`) as capturas saem pretas sem `--hw-cpuframe`. Opções e variáveis `PS2X_*`: `../launcher-rs/README.md`.
+
+## Estado (última verificação no jogo: 05/11/2026)
+
+- Passa por boot, menu de idioma, vídeo de abertura, título e cutscenes com legenda, e chega à primeira cena 3D de gameplay.
+- Na cena 3D, em 04/11, cenário, cores e personagem estavam parecidos com a referência do PCSX2; o texto e o retrato da caixa de diálogo **não apareciam** (causa não investigada).
+- **Sem som.** Memory card não testado.
+- **Lento na gameplay 3D:** 28,3 vsync/s contra os 50 do jogo (57%).
 
 ## Desempenho
 Relatório completo (metodologia, antes/depois, build, CPU/RAM/GPU, pendências): [`docs/relatorio-performance.md`](docs/relatorio-performance.md). Dados e fontes: `docs/perf/data.json`. Gráficos regenerados por `powershell -NoProfile -File tools\make_report.ps1`.
@@ -39,15 +52,12 @@ Relatório completo (metodologia, antes/depois, build, CPU/RAM/GPU, pendências)
 
 ![Tempos de build](docs/img/build-tempos.svg)
 
-Medição final (05/11, exe congelado, cena 3D, janela de vsync 7530-7640): **2,96 -> 22,95 vsync/s (~7,8x)**, com CPU serial 7,15, CPU em faixas 22,12, GS por hardware 22,95 (serial 22,71). **Ainda ~2x abaixo do alvo de 50 vsync/s.** Uma corrida por configuração, CSV de 1 s e janela por interpolação (ressalvas no relatório). Editar um header comum: 12+ min -> 34,6 s.
+Medição final (05/11, exe congelado, cena 3D, janela de vsync 7530-7640): **2,96 -> 28,3 vsync/s (~9,6x)**, com CPU serial 8,74, CPU em faixas 22,59, GS por hardware 28,33 (janela 7530-7620; serial 25,07). Comparando na mesma janela e pelo mesmo cálculo, o ganho é de ~9,3x. **Ainda ~1,8x abaixo do alvo de 50 vsync/s.** Uma corrida por configuração, CSV de 1 s e janela por interpolação (ressalvas no relatório). Editar um header comum: 12+ min -> 34,6 s.
 
 ![Uso de CPU](docs/img/uso-cpu.svg)
 
 Itens ainda **[PENDENTE]**: menu de idioma com o build novo, custo do CRT, tocar 1 `.cpp` de gs, link do `build_dev`.
 
-## Licença dos patches
-Os arquivos em `patches/` são derivados do PS2Recomp e seguem a **GPL-3.0**.
-
 ## Licença
 
-GPL-3.0 (ver `LICENSE`), pois o runtime e os patches derivam do PS2Recomp. Direitos autorais do jogo ficam com os titulares; nada do jogo é versionado. Detalhes e checklist de publicação em `docs/LEGAL.md`.
+GPL-3.0 (ver `LICENSE`), pois o runtime e os arquivos em `patches/` derivam do PS2Recomp. Direitos autorais do jogo ficam com os titulares; nada do jogo é versionado. Detalhes e checklist de publicação em `docs/LEGAL.md`.

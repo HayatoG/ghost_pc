@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="438" viewBox="0 0 820 438" role="img" aria-labelledby="t d">
-<title id="t">Gameplay 3D: vsync por segundo por configuracao</title><desc id="d">Barras: baseline 2,96; CPU serial 7,15; CPU em faixas 22,12; GS hardware 22,95; GS hardware serial 22,71 vsync por segundo; linha de alvo em 50.</desc>
+<title id="t">Gameplay 3D: vsync por segundo por configuracao</title><desc id="d">Barras: baseline 2,96; CPU serial 8,74; CPU em faixas 22,59; GS hardware 28,33; GS hardware serial 25,07 vsync por segundo; linha de alvo em 50.</desc>
 <style>
 .t{font:600 18px system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;fill:#57606a} .s{font:13px system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;fill:#6e7781}
 .l{font:13px system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;fill:#57606a} .v{font:600 13px system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;fill:#57606a}
@@ -9,7 +9,7 @@
 @media (prefers-color-scheme: dark){.t,.l,.v{fill:#c9d1d9} .s,.p{fill:#8b949e}}
 </style>
 <text x="20.0" y="28.0" class="t" text-anchor="start" >Gameplay 3D: vsync por segundo por configuracao</text>
-<text x="20.0" y="48.0" class="s" text-anchor="start" >Janela de vsync acumulado 7530-7640, exe congelado, uma corrida por configuracao. Alvo 50 vsync/s; maior e melhor.</text>
+<text x="20.0" y="48.0" class="s" text-anchor="start" >Janela de vsync 7530-7640 (hw: 7530-7620), exe congelado, uma corrida por configuracao. Alvo 50 vsync/s; maior e melhor.</text>
 <rect x="20.0" y="59.0" width="14" height="14" rx="3" fill="#0072B2"/>
 <text x="40.0" y="70.0" class="l" text-anchor="start" >Gameplay 3D</text>
 <line x1="70.0" x2="800.0" y1="388.0" y2="388.0" class="gr"/>
@@ -26,17 +26,17 @@
 <rect x="111.0" y="374.7" width="64.0" height="13.3" rx="3" fill="#0072B2"><title>Gameplay 3D: 2,96 vsync/s</title></rect>
 <text x="143.0" y="368.7" class="v" text-anchor="middle" >2,96</text>
 <text x="143.0" y="410.0" class="l" text-anchor="middle" >Baseline (antes)</text>
-<rect x="257.0" y="355.8" width="64.0" height="32.2" rx="3" fill="#0072B2"><title>Gameplay 3D: 7,15 vsync/s</title></rect>
-<text x="289.0" y="349.8" class="v" text-anchor="middle" >7,15</text>
+<rect x="257.0" y="348.7" width="64.0" height="39.3" rx="3" fill="#0072B2"><title>Gameplay 3D: 8,74 vsync/s</title></rect>
+<text x="289.0" y="342.7" class="v" text-anchor="middle" >8,74</text>
 <text x="289.0" y="410.0" class="l" text-anchor="middle" >CPU serial</text>
-<rect x="403.0" y="288.5" width="64.0" height="99.5" rx="3" fill="#0072B2"><title>Gameplay 3D: 22,1 vsync/s</title></rect>
-<text x="435.0" y="282.5" class="v" text-anchor="middle" >22,1</text>
+<rect x="403.0" y="286.3" width="64.0" height="101.7" rx="3" fill="#0072B2"><title>Gameplay 3D: 22,6 vsync/s</title></rect>
+<text x="435.0" y="280.3" class="v" text-anchor="middle" >22,6</text>
 <text x="435.0" y="410.0" class="l" text-anchor="middle" >CPU em faixas</text>
-<rect x="549.0" y="284.7" width="64.0" height="103.3" rx="3" fill="#0072B2"><title>Gameplay 3D: 22,9 vsync/s</title></rect>
-<text x="581.0" y="278.7" class="v" text-anchor="middle" >22,9</text>
+<rect x="549.0" y="260.5" width="64.0" height="127.5" rx="3" fill="#0072B2"><title>Gameplay 3D: 28,3 vsync/s</title></rect>
+<text x="581.0" y="254.5" class="v" text-anchor="middle" >28,3</text>
 <text x="581.0" y="410.0" class="l" text-anchor="middle" >GS hardware (thread)</text>
-<rect x="695.0" y="285.8" width="64.0" height="102.2" rx="3" fill="#0072B2"><title>Gameplay 3D: 22,7 vsync/s</title></rect>
-<text x="727.0" y="279.8" class="v" text-anchor="middle" >22,7</text>
+<rect x="695.0" y="275.2" width="64.0" height="112.8" rx="3" fill="#0072B2"><title>Gameplay 3D: 25,1 vsync/s</title></rect>
+<text x="727.0" y="269.2" class="v" text-anchor="middle" >25,1</text>
 <text x="727.0" y="410.0" class="l" text-anchor="middle" >GS hardware serial</text>
 <line x1="70.0" x2="800.0" y1="163.0" y2="163.0" stroke="#D55E00" stroke-width="1.5" stroke-dasharray="6 4"/>
 <text x="800.0" y="158.0" class="s" text-anchor="end" >alvo 50 Hz</text>
