@@ -6,6 +6,8 @@
 //   gsreplay hwstats <rec>                             render-target / texture-source statistics (no GPU)
 //   gsreplay hwuploadcheck <rec>                       fast host->local upload vs GSCpuBackend (byte compare)
 //   gsreplay hwdraws <rec> 0xFFFF                      draws with a bit-level FBMSK
+//   gsreplay touch <rec> <block> [from] [to]           transfers/draws/textures at one block address
+//   gsreplay pixeltrace <rec> <fbp> <fbw> <x> <y> [max] CPU replay: every record that changes that CT32 pixel
 // Recordings and dumps contain game data: keep them in work/ (not versioned).
 #include "gsreplay.h"
 #include "runtime/gs/gs_hw_backend.h"
@@ -392,6 +394,90 @@ namespace
         return 0;
     }
 
+    // CPU replay; after every record reads one CT32 pixel of (fbp, fbw) and prints the records that change it.
+    int CmdPixelTrace(const char *path, uint32_t fbp, uint32_t fbw, uint32_t x, uint32_t y, int maxPrints)
+    {
+        std::vector<uint8_t> vram;
+        std::vector<Rec> recs;
+        if (!LoadRecordingRaw(path, vram, recs))
+            return 2;
+        std::unique_ptr<GSRasterBackend> cpu(CreateBackendNew());
+        std::vector<uint8_t> cvram(kVramBytes, 0);
+        cpu->Initialize(cvram.data(), kVramBytes);
+        {
+            std::FILE *f = std::fopen(path, "rb");
+            if (!f || !RestoreBackendNew(cpu.get(), f))
+                return 2;
+            std::fclose(f);
+        }
+        std::vector<uint8_t> scratch;
+        uint32_t last = cpu->ReadVram(0, fbp * 32u, fbw, x, y);
+        std::printf("pixel fbp=0x%x fbw=%u (%u,%u) start=%08x\n", fbp, fbw, x, y, last);
+        int presents = 0;
+        for (size_t i = 0; i < recs.size() && maxPrints > 0; ++i)
+        {
+            Apply(*cpu, recs[i], scratch);
+            if (recs[i].type == 9)
+                std::printf("-- present %d (record %zu)\n", ++presents, i);
+            const uint32_t now = cpu->ReadVram(0, fbp * 32u, fbw, x, y);
+            if (now == last)
+                continue;
+            std::printf("record %zu: %08x -> %08x\n", i, last, now);
+            PrintPrim(recs[i]);
+            last = now;
+            --maxPrints;
+        }
+        return 0;
+    }
+
+    // Records in [from, to) that touch one block address: transfers to it, draws into it (FBP) or sampling it (TBP).
+    int CmdTouch(const char *path, uint32_t block, size_t from, size_t to)
+    {
+        std::vector<uint8_t> vram;
+        std::vector<Rec> recs;
+        if (!LoadRecordingRaw(path, vram, recs))
+            return 2;
+        for (size_t i = from; i < recs.size() && i < to; ++i)
+        {
+            const Rec &r = recs[i];
+            if (r.type == 9)
+                std::printf("record %zu: present\n", i);
+            if (r.type == 3)
+            {
+                const auto *t = reinterpret_cast<const GSTransferCommand *>(r.data.data());
+                if (block == 0xFFFFFFFFu || t->bitbltbuf.dbp == block || t->bitbltbuf.sbp == block)
+                    std::printf("record %zu: xfer dir=%u dbp=0x%x dbw=%u dpsm=%u sbp=0x%x size=%ux%u pos=%u,%u\n", i, t->direction, t->bitbltbuf.dbp,
+                                t->bitbltbuf.dbw, t->bitbltbuf.dpsm, t->bitbltbuf.sbp, t->trxreg.rrw, t->trxreg.rrh, t->trxpos.dsax, t->trxpos.dsay);
+            }
+            if (block == 0xFFFFFFFFu && r.type != 1 && r.type != 3)
+                std::printf("record %zu: type %u size %zu\n", i, r.type, r.data.size());
+            if (r.type != 1)
+                continue;
+            const auto *b = reinterpret_cast<const GSPrimitiveBatch *>(r.data.data());
+            const GSContext &c = b->state.context;
+            const bool fb = c.frame.fbp * 32u == block, tx = b->state.prim.tme && c.tex0.tbp0 == block;
+            if (fb || tx)
+                std::printf("record %zu: %s%s prim=%u fbp=0x%x fbw=%u fpsm=%u tbp=0x%x tbw=%u tpsm=%02x tw=%u th=%u alpha=%llx\n", i, fb ? "draw" : "",
+                            tx ? " tex" : "", b->state.prim.type, c.frame.fbp, c.frame.fbw, c.frame.psm, c.tex0.tbp0, c.tex0.tbw, c.tex0.psm,
+                            c.tex0.tw, c.tex0.th, (unsigned long long)c.alpha);
+            if (tx && std::getenv("TOUCH_UV"))
+            {
+                // texel coordinates of the three vertices (STQ: s/q*w; FST: u/16)
+                const float w = float(1u << c.tex0.tw), h = float(1u << c.tex0.th);
+                std::printf("   uv");
+                for (int v = 0; v < 3; ++v)
+                {
+                    const auto &vx = b->vertices[v];
+                    const float u = b->state.prim.fst ? vx.u / 16.0f : (vx.q != 0.0f ? vx.s / vx.q * w : 0.0f);
+                    const float t = b->state.prim.fst ? vx.v / 16.0f : (vx.q != 0.0f ? vx.t / vx.q * h : 0.0f);
+                    std::printf(" (%.1f,%.1f)", u, t);
+                }
+                std::printf(" tex1=%llx clamp=%llx cbp=0x%x\n", (unsigned long long)c.tex1, (unsigned long long)c.clamp, c.tex0.cbp);
+            }
+        }
+        return 0;
+    }
+
     int CmdBench(const char *path, uint32_t scale, int reps)
     {
         std::vector<uint8_t> vram;
@@ -559,6 +645,13 @@ int RunHwCommand(int argc, char **argv)
                         argc > 6 ? std::atoi(argv[6]) : 64, argc > 7 ? std::strtoull(argv[7], nullptr, 10) : 0);
     if (cmd == "hwdraws")
         return CmdDraws(argv[2], static_cast<uint32_t>(std::strtoul(argv[3], nullptr, 0)), argc > 4 ? std::atoi(argv[4]) : 20);
+    if (cmd == "pixeltrace" && argc > 6)
+        return CmdPixelTrace(argv[2], static_cast<uint32_t>(std::strtoul(argv[3], nullptr, 0)), static_cast<uint32_t>(std::strtoul(argv[4], nullptr, 0)),
+                             static_cast<uint32_t>(std::strtoul(argv[5], nullptr, 0)), static_cast<uint32_t>(std::strtoul(argv[6], nullptr, 0)),
+                             argc > 7 ? std::atoi(argv[7]) : 40);
+    if (cmd == "touch" && argc > 3)
+        return CmdTouch(argv[2], static_cast<uint32_t>(std::strtoul(argv[3], nullptr, 0)), argc > 4 ? std::strtoull(argv[4], nullptr, 0) : 0u,
+                        argc > 5 ? std::strtoull(argv[5], nullptr, 0) : ~size_t{0});
     if (cmd == "hwprofile")
         return RunHwProfile(argv[2], argc > 3 ? std::atoi(argv[3]) : 1);
     if (cmd == "hwstats")

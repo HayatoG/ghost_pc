@@ -208,6 +208,8 @@ private:
     uint32_t ClutSlotLocked();
     void LoadClutMirrorLocked(const GSTex0Reg &tex0, const GSTexClutReg &texclut);
     void BuildPresentFrameOnCpuLocked(const GSPresentationRequest &request, PresentationFrame &out);
+    // `shot` without CPUFRAME (GSPresentationRequest::capture): reads the displayed surface back from the GPU into `frame`.
+    bool ReadDisplayedSurfaceLocked(Surface &s, const GSFrameReg &src, uint32_t dw, uint32_t dh, PresentationFrame &frame);
     // Shows a CPU-composed frame on the device window (no GPU render target behind the display).
     void PresentCpuFrameLocked(const PresentationFrame &frame);
 
@@ -292,7 +294,7 @@ private:
         uint64_t gpuPrims = 0, cpuPrims = 0, skipped = 0, batches = 0, twoPass = 0;
         uint64_t writebacks = 0, loads = 0, uploadPages = 0, readbackPages = 0, readbacks = 0;
         uint64_t rtSampled = 0, vramSampled = 0, feedbackCopies = 0, surfacesCreated = 0;
-        uint64_t unsupportedBlend = 0, shaderBlend = 0, partialMask = 0, date = 0, pabe = 0;
+        uint64_t unsupportedBlend = 0, shaderBlend = 0, colorWrap = 0, partialMask = 0, date = 0, pabe = 0;
         uint64_t flushKey = 0, flushCoherence = 0;
         uint64_t skipWhy[8]{};
         uint64_t whyTarget = 0, whySource = 0, whyPipeline = 0, whyTex = 0, whyClut = 0, whyOther = 0;

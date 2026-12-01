@@ -11,7 +11,14 @@ uma rodada anterior em `logs/pcsx2_g`, com o BIOS do usuário, só local). Nenhu
 |---|---|---|---|
 | Franjas verde/magenta em tudo que brilha (lâmpadas do holofote, emblema do peito, bordas claras) | CPU e `hw` | UV de sprite truncado e amostrado no centro do pixel (abaixo) | **corrigido** (01/12) |
 | Halo do holofote mais fraco no `hw` | só `hw` | mistura `Cd·Ad` (fator = alfa do destino sobre 128, até ~2,0) aproximada pela mistura fixa do D3D (alfa/255, até 1,0) | **corrigido** (01/12): mistura no shader (abaixo) |
-| Linha horizontal escura curta em algumas cenas de corte (ex.: `q07500`, abaixo do rosto) | CPU e `hw` | não investigada | pendente |
+| Linha horizontal escura curta em algumas cenas de corte (ex.: `q07500`, linhas 364–365, ~60–80 px) | CPU e `hw` | não investigada | pendente |
+| Faixas e blocos coloridos na água, árvores faltando, "espeto" e cerca soltos no céu, morros incompletos (rota do cais) | CPU e `hw` | `DIRECT` do VIF1 cortado entre blocos de DMA tratado como continuação de imagem; o GIF lia dados como tags (abaixo) | **corrigido** (01/12) |
+
+Capturas do `hw` sem `PS2X_GS_HW_CPUFRAME` (desde 01/12): um `shot` do script do gamepad marca o `Present` daquele vsync
+(`GSPresentationRequest::capture`) e o `hw` lê da GPU a superfície exibida, na grade de 1x. A captura mostra o que a janela mostra,
+sem a escrita de volta de todos os alvos que o `CPUFRAME` faz a cada quadro (que sincroniza a memória local e poderia esconder
+defeitos de sincronização). Na rota longa essas capturas batem com a CPU: o que parecia lixo só do `hw` na janela era a água,
+que a CPU desenha igual.
 
 ## Franjas verde/magenta: a matriz de cor do fim do quadro
 
@@ -60,3 +67,38 @@ pixel shader calcula `((A − B)·C >> 7) + D` em inteiros, com a mistura fixa d
 
 Verificado: no harness as superfícies `0x1A0…0x1AE` passaram a bater com a CPU (~56 dB, erro máximo 6 de 255, onde antes a CPU dava
 o dobro); na captura `q07628` o `hw` mostra o halo, próximo do PCSX2 em software (o dele ainda se estende um pouco mais à direita).
+
+## Água do cais
+
+Referência: PCSX2 com renderizador de software girando a câmera no começo da fase (`pad_scripts/pcsx2_sea.txt`, analógicos ligados
+ao teclado só no `PCSX2.ini` local): a água é lisa e azul-escura. Nas nossas capturas (CPU e `hw`) aparecem faixas e blocos
+coloridos sobre ela, perto do cais. Como os dois renderizadores concordam, a causa está numa parte comum (frontend, VU1,
+tabelas de memória ou o próprio fluxo de comandos).
+
+Descartado: `COLCLAMP = 0` (cor que dá a volta em vez de saturar). Os dois backends passaram a emular a volta (CPU: máscara de 8
+bits na mistura; `hw`: a primitiva vai para a mistura no shader), mas na rota inteira o contador `color_wrap` ficou em 0: o jogo
+não mistura com `COLCLAMP = 0`.
+
+### Causa e correção (01/12)
+
+Ferramentas: gravação do quadro do cais com o backend de CPU sem faixas (`PS2X_GS=cpu-thread`, `PS2X_GS_BANDS=off`,
+`PS2X_GS_RECORD`; com faixas o gravador só vê as transferências) e dois comandos novos do `gsreplay`: `pixeltrace` (cada registro que
+muda um pixel) e `touch` (transferências, desenhos e texturas num endereço de bloco).
+
+1. O pixel da faixa vem de uma tira de triângulos da água que amostra uma textura CT32 64×64 em `TBP 0x2E40`. Essa área só recebia
+   dois envios 16×16 por quadro; o resto era uma textura PSMT8 lida como cor de 32 bits, daí o ruído colorido.
+2. Logo depois do segundo envio vinham dados de imagem "soltos" de 64 e 12 208 bytes (4 qwords de montagem A+D e 768 − 5 qwords de
+   imagem): pacotes GIF lidos fora de ordem. Com `PS2X_GS_DEBUG` todas as tags cortadas estavam no PATH2 (`DIRECT` do VIF1).
+3. O VIF1, quando um `DIRECT` terminava com uma tag IMAGE maior que ele, guardava "quantos qwords de imagem faltam" e consumia os
+   bytes seguintes do fluxo VIF como imagem, com uma tag IMAGE inventada. Isso mistura dois casos: o `DIRECT` cortado pelo fim do
+   bloco de DMA (o resto chega cru no bloco seguinte e o que importa é a contagem do `DIRECT`) e a tag GIF que continua no próximo
+   `DIRECT` (os bytes seguintes são códigos VIF; quem guarda o estado da tag é o GIF). Também explica por que o parser GIF com estado
+   (`PS2X_GS_GIF_STATE=1`, `docs/gs-threading.md` seção 4) quebrava a imagem: ele recebia a tag inventada como dado.
+
+Correção: o VIF1 guarda o resto do `DIRECT` cortado e o encaminha cru; o parser GIF com estado por caminho virou o padrão
+(`PS2X_GS_GIF_STATE=0` volta ao antigo); o atalho de pacote PACKED do PATH3 é ignorado se houver tag em andamento.
+
+Verificado: rota longa no `hw` com capturas da GPU: água lisa como no PCSX2, árvores que faltavam aparecem (`g09000`, `g09300`,
+`g09600`, `g15300`), a cerca e o "espeto" soltos no céu somem, morros e prédios completos (`g19200`); o resto da rota igual. Oráculo
+do fluxo do GS determinístico (duas rodadas idênticas; novo md5 `f4e6cffd993a215d2508ecc295bf2de5`, 8400 linhas: muda desde o boot
+porque os pacotes do PATH2 chegam ao frontend sem a tag inventada).

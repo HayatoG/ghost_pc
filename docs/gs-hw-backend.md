@@ -78,7 +78,8 @@ reinterpretação de forma geral, com um write-back por troca de dono, sem readb
   é feita no shader: cópia do alvo na caixa da primitiva (superfície de feedback), lida em `SV_Position`, e
   `(src & ~m) | (dst & m)` (flag `F_DSTMASK`, máscara em `gSrc.y`). Com blend, ou com a textura vindo de outro alvo (t0
   ocupado), continua na CPU (contado em `cpu_why bitmask`).
-- Não emulados ainda (contados): DATE, PABE, COLCLAMP=0 (wrap), dither.
+- `COLCLAMP=0` (wrap) com blend: mistura no shader com `& 255` (contado em `color_wrap`; 0 neste jogo).
+- Não emulados ainda (contados): DATE, PABE, dither.
 
 ### 2.3 Resolução interna escalável
 
@@ -93,7 +94,8 @@ continuam corretos porque todas as coordenadas do guest são de 1x e só o raste
 `Present` escolhe o buffer como a CPU no caso comum (circuito 1/2, `preferredSource`), carrega páginas `stale` dele e faz o
 blit do alvo **direto da GPU** para a janela (sem readback). Sem alvo de GPU para o buffer exibido, o quadro composto na
 CPU é enviado para a mesma janela. O quadro devolvido ao host é um 64×64 preto (em linhas de 640 pixels, o layout que o host
-espera), salvo com `PS2X_GS_HW_CPUFRAME=N`. Slot de passe final: `GfxDevice::SetPresentFilter` (HLSL com
+espera), salvo com `PS2X_GS_HW_CPUFRAME=N` ou num `shot` (desde 01/12: `GSPresentationRequest::capture` faz o `Present` ler a
+superfície exibida da GPU, sem sincronizar a memória local). Slot de passe final: `GfxDevice::SetPresentFilter` (HLSL com
 `PresentFilterMain(PresentFilterIn)`), usado pelo filtro CRT (`shaders/gs_postfx_crt.hlsl`, `ps2_postfx::computeCrtParams`).
 
 **Janela única** (`ps2_host_window.h`, 30/11/2026): a janela D3D11 é a única visível. A janela do host (raylib) é escondida,

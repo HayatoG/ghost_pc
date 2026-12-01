@@ -499,7 +499,7 @@ PSOut PSMain(VSOut input)
     if ((flags & F_SHBLEND) != 0u)
     {
         // GS blend in the shader (blending off): Cd/Ad from the pre-primitive copy on t0; gMisc.w = ALPHA
-        // A | B<<2 | C<<4 | D<<6, FIX<<8, CT24<<16. Alpha is not blended (As), COLCLAMP clamps.
+        // A | B<<2 | C<<4 | D<<6, FIX<<8, CT24<<16, COLCLAMP wrap<<17. Alpha is not blended (As).
         uint4 d = uint4(gSurf.Load(int3((int)input.pos.x, (int)input.pos.y, 0)) * 255.0f + 0.5f);
         uint b = gMisc.w;
         uint selA = b & 3u, selB = (b >> 2) & 3u, selC = (b >> 4) & 3u, selD = (b >> 6) & 3u;
@@ -508,7 +508,8 @@ PSOut PSMain(VSOut input)
         int3 va = (selA == 0u) ? cs3 : ((selA == 1u) ? cd3 : int3(0, 0, 0));
         int3 vb = (selB == 0u) ? cs3 : ((selB == 1u) ? cd3 : int3(0, 0, 0));
         int3 vd = (selD == 0u) ? cs3 : ((selD == 1u) ? cd3 : int3(0, 0, 0));
-        int3 res = clamp(((va - vb) * cval >> 7) + vd, 0, 255);
+        int3 sum = ((va - vb) * cval >> 7) + vd;
+        int3 res = ((b >> 17) & 1u) != 0u ? (sum & 255) : clamp(sum, 0, 255);
         o.c0 = float4(float3(res) / 255.0f, (float)outA / 255.0f);
     }
     o.c1 = float4(0.0f, 0.0f, 0.0f, saturate(factor));

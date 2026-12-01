@@ -674,7 +674,7 @@ std::string GSHwBackend::StatsLine() const
       << " batches=" << s.batches << " two_pass=" << s.twoPass << " surfaces=" << m_surfaces.size() << " created=" << s.surfacesCreated
       << " writebacks=" << s.writebacks << " loads=" << s.loads << " upload_pages=" << s.uploadPages << " readbacks=" << s.readbacks
       << " readback_pages=" << s.readbackPages << " tex_rt=" << s.rtSampled << " tex_vram=" << s.vramSampled
-      << " feedback=" << s.feedbackCopies << " approx_blend=" << s.unsupportedBlend << " shader_blend=" << s.shaderBlend << " partial_mask=" << s.partialMask
+      << " feedback=" << s.feedbackCopies << " approx_blend=" << s.unsupportedBlend << " shader_blend=" << s.shaderBlend << " color_wrap=" << s.colorWrap << " partial_mask=" << s.partialMask
       << " date=" << s.date << " pabe=" << s.pabe << " flush_key=" << s.flushKey << " (target=" << s.whyTarget << " src=" << s.whySource << " pso=" << s.whyPipeline
       << " tex=" << s.whyTex << " tex1=" << s.whyClut << " other=" << s.whyOther << ")" << " flush_coh=" << s.flushCoherence
       << " cpu_why=(prim=" << s.cpuWhy[0] << " fpsm=" << s.cpuWhy[1] << " zpsm=" << s.cpuWhy[2] << " tpsm=" << s.cpuWhy[3]
@@ -1758,6 +1758,11 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
             ++m_stats.pabe;
         if (!MapBlend(ctx.alpha, fpsm == GS_PSM_CT24, blend, blendBits))
             inexactBlend = true; // exact in the shader below when t0 is free, else approximated
+        if ((st.colclamp & 1u) == 0u)
+        {
+            inexactBlend = true; // COLCLAMP = 0 wraps: only the shader blend can keep the low 8 bits
+            ++m_stats.colorWrap;
+        }
 
         blend.writeMask = mask;
         flags |= F_BLEND;
@@ -1996,7 +2001,7 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
         flags = (flags & ~F_BLEND) | F_SHBLEND;
         blend.enable = false;
         blendBits = static_cast<uint32_t>(ctx.alpha & 0xFFu) | (static_cast<uint32_t>((ctx.alpha >> 32) & 0xFFu) << 8) |
-                    ((fpsm == GS_PSM_CT24 ? 1u : 0u) << 16);
+                    ((fpsm == GS_PSM_CT24 ? 1u : 0u) << 16) | (((st.colclamp & 1u) == 0u ? 1u : 0u) << 17);
     }
 
     if (bitMask)
@@ -2409,6 +2414,33 @@ void GSHwBackend::PresentCpuFrameLocked(const PresentationFrame &frame)
     m_device->PresentSurface(*m_presentSurface, {0, 0, w, h}, PresentFilter(w, h, kHostFrameWidth, kHostFrameHeight));
 }
 
+bool GSHwBackend::ReadDisplayedSurfaceLocked(Surface &s, const GSFrameReg &src, uint32_t dw, uint32_t dh, PresentationFrame &frame)
+{
+    // 1x grid: the top-left sample of each scale x scale block (as the write-back does). Alpha forced opaque.
+    const uint32_t sc = m_options.scale;
+    const uint32_t w = std::min({dw ? dw : 640u, s.width, kHostFrameWidth});
+    const uint32_t h = std::min({dh ? dh : 512u, s.usedRows ? s.usedRows : s.height, kHostFrameHeight});
+    std::vector<uint8_t> scaled(static_cast<size_t>(w) * sc * h * sc * 4u);
+    if (!m_device->ReadbackSurface(*s.tex, {0, 0, w * sc, h * sc}, scaled.data(), w * sc * 4u))
+    {
+        std::cout << "[gs-hw] shot: readback failed (" << w * sc << "x" << h * sc << ")" << std::endl;
+        return false;
+    }
+    frame.width = w;
+    frame.height = h;
+    frame.pixels.assign(static_cast<size_t>(kHostFrameWidth) * h * 4u, 0u);
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x)
+        {
+            const uint8_t *in = scaled.data() + (static_cast<size_t>(y) * sc * w * sc + static_cast<size_t>(x) * sc) * 4u;
+            uint8_t *out = frame.pixels.data() + (static_cast<size_t>(y) * kHostFrameWidth + x) * 4u;
+            out[0] = in[0]; out[1] = in[1]; out[2] = in[2]; out[3] = 0xFFu;
+        }
+    frame.displayFbp = src.fbp;
+    frame.sourceFbp = src.fbp;
+    return true;
+}
+
 PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
@@ -2442,6 +2474,7 @@ PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
                                 : nullptr;
     const bool wantCpu = m_options.cpuFrameEvery != 0u && (m_presents % m_options.cpuFrameEvery) == 0u;
     const bool hasWindow = !m_options.headless;
+    const bool shot = request.capture;
     if (s && hasWindow)
     {
         const uint32_t sc = m_options.scale;
@@ -2459,6 +2492,10 @@ PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
         BuildPresentFrameOnCpuLocked(request, frame);
         if (!s && hasWindow)
             PresentCpuFrameLocked(frame);
+    }
+    else if (shot && ReadDisplayedSurfaceLocked(*s, src, dw, dh, frame))
+    {
+        // screenshot without CPUFRAME: the displayed surface as the GPU holds it (frame filled above)
     }
     else
     {
