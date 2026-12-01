@@ -8,15 +8,21 @@
 //    value are the ones it special-cases, and those are kept: the lower instruction of a pair still sees the
 //    upper's destination unchanged (shadow), a branch right after an integer op still reads the old VI
 //    (branch backup) and VI values are truncated to 16 bits as on commit.
-//  - Time jumps straight to the ready cycle of each pair (no per-cycle stepping). The per-lane ready arrays,
-//    the flag/Q/P pipelines and their commit order are the interpreter's own, so MAC/status/clip/Q/P are seen
-//    exactly as before; they are committed lazily, at every pair whose cycle reached the next pending commit.
+//  - Time jumps straight to the ready cycle of each pair (no per-cycle stepping). The ready cycle comes from a
+//    ring of the VF writes of the last three pairs plus a VI table (see Hazards), which gives the same stalls as
+//    the interpreter's per-lane arrays because every VF write has latency 4; those arrays are only filled at
+//    the end of a run. The flag/Q/P pipelines and their commit order are the interpreter's own, so
+//    MAC/status/clip/Q/P are seen exactly as before; they are committed at every pair whose cycle reached the
+//    next pending commit. A MAC/status entry that no later pair can observe is folded into the next one.
 //  - PATH1 (XGKICK) progress is caught up lazily, cycle by cycle with the interpreter's progressXgkick, right
 //    before anything that could change what it reads (stores) and when its completion time is needed.
 //  - Stores are written at issue time (after the PATH1 catch-up), which is when the interpreter's 1-cycle store
 //    queue becomes visible to the next pair and to PATH1.
 //  - The common upper FMAC ops run as SSE/FMA on four lanes with a vector fast path for the MAC/status flags; the
-//    rare cases (denormal, overflow, inexact zero) call the interpreter's exact flag code.
+//    rare cases (denormal, overflow, inexact zero) call the interpreter's exact flag code. Each pair gets an
+//    upper handler specialized at translation (op x operand kind x ACC target x elided flag entry).
+//  - Plain pairs (no branch, I/E/D/T bit, FDIV/EFU/PATH1 wait, shadow or delay slot) take a lean path in run
+//    with the same steps minus the bookkeeping they cannot need.
 // The data results and the cycle count are meant to match the interpreter bit for bit (tests/vu1_replay checks
 // it). Known divergences only arise in calls the interpreter does not finish (budget exhausted, reserved
 // opcode): there the results that were still queued are already in the registers.
@@ -160,8 +166,26 @@ struct VU1InterpreterAccess::Native
         L_FCSET
     };
 
+    struct NPair;
+    // Upper handler of one pair, specialized at translation (op, operand kind, ACC target, flag entry elided).
+    using UpperFn = void (*)(VU &vu, const NPair &p);
+
     struct NPair
     {
+        // Hazard masks (see Hazards): bit reg * 4 + component (component 0 = x) of the VF lanes the pair reads
+        // (stall reads of both ops) and writes (as markPairWrites marks them).
+        __m128i vfRead = _mm_setzero_si128();
+        __m128i vfWrite = _mm_setzero_si128();
+        // VI stall reads and the VI write as indices into State::viReady (kNoViRead/kNoViWrite when absent: a
+        // lower op reads at most two VI registers and writes at most one).
+        uint8_t viReadA = 0;
+        uint8_t viReadB = 0;
+        uint8_t viWriteReg = 0;
+        uint8_t viLatency = 0;   // latency of that write (viLatency, else latency, of the lower op)
+        bool fast = false;       // eligible for the lean path of run (see classifyFast)
+        bool needBackup = false; // fast path: the next pair may read the branch backup of writtenVi
+        UpperFn upperFn = nullptr;     // handler used when the MAC/status entry is elided (if elideFlags)
+        UpperFn upperFnFull = nullptr; // handler that always queues the entry
         VU::DecodedInstructionPair d;
         float iValue = 0.0f;   // I-bit immediate, already normalized
         float scale = 1.0f;    // ITOF / FTOI
@@ -186,12 +210,12 @@ struct VU1InterpreterAccess::Native
         int32_t lImm = 0;
         uint8_t writtenVi = 0;   // lowest VI the lower op writes (0 = none), as the interpreter picks it
         uint8_t maxLatency = 0;  // longest VF/VI/ACC write latency of the pair (for the final flush time)
+        uint8_t laneBits = 0;    // movemask lane bits (bit c = lane c) of the upper dest
+        bool touchesZero = true; // may write VF00/VI00 (restored after the pair); false only when provably not
         bool delaysBranch = false;
         bool elideFlags = false; // MAC/status entry provably unobserved (see flagsUnobserved)
-        uint32_t lookahead[8] = {}; // words of the next 4 pairs, which elideFlags depends on
-        bool fullStall = false;  // waits on FDIV/EFU/PATH1: use the interpreter's complete ready computation
-        uint8_t stallRegs = 0;   // distinct VF registers read (stallRegList)
-        uint8_t stallRegList[4] = {};
+        uint32_t lookahead[8] = {}; // words of the next 4 pairs, which elideFlags and needBackup depend on
+        bool fullStall = false;  // also waits on FDIV/EFU/PATH1 (the extra terms of calculatePairReadyCycle)
     };
 
     static constexpr uint32_t kPairs = VU::kMaxDecodedPairs;
@@ -242,11 +266,35 @@ struct VU1InterpreterAccess::Native
         uint32_t writes;
     };
 
+    // Hazards. Every VF write has latency 4 (FMAC, loads, MOVE/MR32/MFIR, RNEXT/RGET, MFP), so at cycle c only a
+    // VF write issued at c-3..c-1 can still be pending, and those come from the last three pairs (each pair
+    // issues at least one cycle after the previous one). With one latency the newest write of a lane is also
+    // the one that is ready last, so the ready cycle the interpreter derives from its per-lane table (the latest
+    // write wins) is the issue cycle + 4 of the newest of the last three pairs that wrote a lane the pair reads:
+    // three mask tests, no per-lane table update per pair. VI writes (latency 1 or 4, at most one per pair) keep
+    // a per-register table, where a later write simply overwrites (latest wins) as in the interpreter.
+    // The interpreter's tables are only filled from these at the end of a run (for a later interpreter run on
+    // the same instance) and read back while their entries can still matter (tableHorizon).
+    // VI indices of "no register": reads use kNoViRead (ready cycle always 0), writes kNoViWrite (never read). Two
+    // slots, so that the store of a pair without a VI write never aliases the loads of the next pair (a store
+    // whose address is only known late followed by a load of the same address costs a memory-order flush).
+    static constexpr uint8_t kNoViRead = 16u;
+    static constexpr uint8_t kNoViWrite = 17u;
+    struct HazardRing
+    {
+        __m128i vf[4];          // VF lanes written by the pair (NPair::vfWrite)
+        uint64_t cycle[4];      // its issue cycle
+        uint64_t writeReady[4]; // cycle + maxLatency: older pairs' writes are ready before the newest pair issues
+        uint32_t next;          // slot of the next push; the newest entry is next - 1
+    };
+
     // Lives in VU1Interpreter::m_extension (zero-initialized by the interpreter's constructor).
     struct State
     {
-        uint64_t maxWriteReady; // latest ready cycle of a VF/VI/ACC write (the interpreter flushes up to it)
+        HazardRing ring;
+        uint64_t viReady[18];   // ready cycle of the latest write of each VI register (+ kNoViRead, kNoViWrite)
         uint64_t kickCycle;     // last cycle whose PATH1 progress has been applied
+        uint64_t tableHorizon;  // before this cycle the interpreter's ready tables may hold pending writes
         Cache *cache;
         uint32_t codeSize;      // of the current run (the lookahead of the flag elision stays inside it)
         uint32_t pcMask;        // micro address mask of the unit (VU1 0x3FFF, VU0 0x0FFF)
@@ -254,10 +302,10 @@ struct VU1InterpreterAccess::Native
         // (the interpreter's slot array commits them in that same order). Pending entries stay below 16.
         uint32_t pendingSticky; // sticky bits of elided MAC/status entries, folded into the next entry
         bool elideNow;          // the current pair's MAC/status entry is elided
+        bool tablesDirty;       // the interpreter ran on this instance since the last scheduler reset
         uint32_t flagHead;
         uint32_t flagTail;
         FlagEntry flags[16];
-        uint64_t regReady[32];  // max over the lanes of m_vfReady[reg] (all VF write latencies are equal)
     };
     static_assert(sizeof(State) <= VU::kExtensionBytes, "native VU state does not fit the extension storage");
 
@@ -313,11 +361,7 @@ struct VU1InterpreterAccess::Native
         FlagEntry &entry = st.flags[st.flagTail++ & 15u];
         entry.ready = vu.m_cycle + VU::kFmacLatency;
         entry.issue = vu.m_cycle;
-        entry.mac = 0u;
-        entry.status = 0u;
-        entry.extraSticky = 0u;
-        entry.clip = 0u;
-        entry.writes = writes;
+        entry.writes = writes; // the producer sets the fields these bits commit (mac/status/extraSticky, status, clip)
         vu.m_nextCommitCycle = std::min(vu.m_nextCommitCycle, entry.ready);
         return entry;
     }
@@ -454,6 +498,13 @@ struct VU1InterpreterAccess::Native
 
     static __forceinline void applyFlagEntry(VU1State &s, const FlagEntry &entry)
     {
+        if (entry.writes == (W_MAC | W_STATUS))
+        {
+            const uint32_t current = entry.status & 0xFu;
+            s.mac = entry.mac;
+            s.status = (s.status & 0xFF0u) | current | ((current | entry.extraSticky) << 6);
+            return;
+        }
         if (entry.writes & W_MAC)
             s.mac = entry.mac;
         if (entry.writes & W_STATUS)
@@ -789,72 +840,242 @@ struct VU1InterpreterAccess::Native
         const VU::InstructionUsage &lu = p.d.lowerUsage;
         p.fullStall = lu.pipeline == VU::PipelineFdiv || lu.pipeline == VU::PipelineEfu || lu.waitQ || lu.waitP ||
                       lu.pipeline == VU::PipelineXgkick;
-        for (uint32_t i = 0; i < p.d.stallVfReadCount; ++i)
-        {
-            const uint8_t reg = p.d.stallVfRead[i].reg;
-            bool seen = false;
-            for (uint32_t j = 0; j < p.stallRegs; ++j)
-                seen = seen || p.stallRegList[j] == reg;
-            if (!seen && p.stallRegs < 4u)
-                p.stallRegList[p.stallRegs++] = reg;
-        }
+        hazardMasks(p);
 
         classifyUpper(p);
         classifyLower(p);
         const uint32_t codeSize = state(vu).codeSize;
-        if (pc + 40u <= codeSize)
+        const bool lookaheadValid = pc + 40u <= codeSize;
+        if (lookaheadValid)
             std::memcpy(p.lookahead, code + pc + 8u, sizeof(p.lookahead));
         p.elideFlags = flagsUnobserved(p, code, pc, codeSize);
+        p.upperFnFull = upperHandler(p, false);
+        p.upperFn = p.elideFlags ? upperHandler(p, true) : p.upperFnFull;
+        p.laneBits = destBits(p.dest);
+        p.touchesZero = touchesZero(p);
+        classifyFast(p, lookaheadValid);
     }
 
-    // Ready cycle of a pair. Common case first: no register it reads is still pending (checked per register);
-    // only then the exact per-lane computation of the interpreter.
-    static inline uint64_t readyCycle(VU &vu, const State &st, const NPair &p, uint64_t cycle)
+    // Can the pair write VF00 or VI00 (which run restores after each pair)? The native handlers never write
+    // VI00 (they skip register 0); the interpreter's generic handlers are not checked, so they count as yes.
+    static bool touchesZero(const NPair &p)
     {
-        if (p.fullStall)
-            return vu.calculatePairReadyCycle(p.d);
-        uint64_t ready = cycle;
-        for (uint32_t i = 0; i < p.stallRegs; ++i)
-            ready = std::max(ready, st.regReady[p.stallRegList[i]]);
-        for (uint32_t pending = p.d.stallViRead; pending != 0u; pending &= pending - 1u)
-            ready = std::max(ready, vu.m_viReady[static_cast<uint32_t>(std::countr_zero(pending))]);
-        if (ready > cycle)
-            return vu.calculatePairReadyCycle(p.d);
-        return cycle; // ACC (forwarded after one cycle) is always ready for the next pair
+        bool upperZero = false;
+        switch (p.uk)
+        {
+        case U_NOP:
+        case U_CLIP:
+        case U_OPMULA: break;
+        case U_FMAC: upperZero = !p.toAcc && p.fd == 0u; break;
+        case U_MAX:
+        case U_MINI:
+        case U_ITOF:
+        case U_FTOI:
+        case U_ABS:
+        case U_OPMSUB: upperZero = p.fd == 0u; break;
+        default: upperZero = true; break;
+        }
+        bool lowerZero = false;
+        switch (p.lk)
+        {
+        case L_LQ:
+        case L_LQI:
+        case L_LQD:
+        case L_MOVE:
+        case L_MR32:
+        case L_MFIR: lowerZero = p.lVfT == 0u; break;
+        case L_GENERIC: lowerZero = true; break;
+        default: break;
+        }
+        return upperZero || lowerZero || p.d.iBit;
     }
 
-    static inline void setLanes(std::array<uint64_t, 4> &row, uint8_t lanes, uint64_t value)
+    // The lean path of run handles a pair that is not in a delay slot (checked at run time) and whose own
+    // effects need none of the general bookkeeping: no I bit (LOI), no upper-destination shadow, no branch,
+    // no E/D/T bit, no FDIV/EFU/PATH1 wait and not reserved. Then the next pair is pc + 8, so the branch backup
+    // of a VI write is only recorded when that pair is a conditional branch (the only reader of the backup).
+    static void classifyFast(NPair &p, bool lookaheadValid)
     {
-        if (lanes & 8u) row[0] = value;
-        if (lanes & 4u) row[1] = value;
-        if (lanes & 2u) row[2] = value;
-        if (lanes & 1u) row[3] = value;
+        p.fast = !p.reserved && !p.fullStall && !p.d.iBit && p.d.upperVfShadowReg == 0u &&
+                 p.d.lowerUsage.pipeline != VU::PipelineBranch && !p.d.eBit && !p.d.dBit && !p.d.tBit &&
+                 p.lk != L_XGKICK;
+        bool nextIsConditionalBranch = true; // unknown next pair: keep the backup
+        if (lookaheadValid)
+        {
+            const uint8_t op = lowerOpHi(p.lookahead[0], p.lookahead[1]);
+            nextIsConditionalBranch = op == 0x28u || op == 0x29u || (op >= 0x2Cu && op <= 0x2Fu);
+        }
+        p.needBackup = p.writtenVi != 0u && p.delaysBranch && nextIsConditionalBranch;
     }
 
-    // VU1Interpreter::markPairWrites, inline, plus the per-register maximum.
-    static inline void markWrites(VU &vu, State &st, const NPair &p, uint64_t cycle)
+    // ------------------------------------------------------------------------------------------- hazards
+    // Lane masks and VI indices of the pair (translation): the reads that stall and the writes markPairWrites
+    // would mark.
+    static void hazardMasks(NPair &p)
     {
         const VU::DecodedInstructionPair &d = p.d;
+        alignas(16) uint64_t read[2] = {0u, 0u};
+        alignas(16) uint64_t write[2] = {0u, 0u};
+        const auto addLanes = [](uint64_t mask[2], uint8_t reg, uint8_t lanes)
+        {
+            for (uint32_t component = 0; component < 4u; ++component)
+            {
+                if ((lanes & laneForComponent(component)) == 0u)
+                    continue;
+                const uint32_t bit = reg * 4u + component;
+                mask[bit >> 6] |= 1ull << (bit & 63u);
+            }
+        };
+        for (uint32_t i = 0; i < d.stallVfReadCount; ++i)
+            addLanes(read, d.stallVfRead[i].reg, d.stallVfRead[i].lanes);
         const auto vfLatency = [](const VU::InstructionUsage &u) { return u.vfLatency != 0u ? u.vfLatency : u.latency; };
         const VU::VfAccess lowerWrite = d.lowerUsage.vfWrite;
         if (lowerWrite.reg != 0u && d.suppressedLowerVf != lowerWrite.reg)
         {
-            const uint64_t ready = cycle + vfLatency(d.lowerUsage);
-            setLanes(vu.m_vfReady[lowerWrite.reg], lowerWrite.lanes, ready);
-            st.regReady[lowerWrite.reg] = std::max(st.regReady[lowerWrite.reg], ready);
+            addLanes(write, lowerWrite.reg, lowerWrite.lanes);
+            checkHazardModel(vfLatency(d.lowerUsage) == VU::kFmacLatency, "VF latency");
         }
         const VU::VfAccess upperWrite = d.upperUsage.vfWrite;
         if (upperWrite.reg != 0u)
         {
-            const uint64_t ready = cycle + vfLatency(d.upperUsage);
-            setLanes(vu.m_vfReady[upperWrite.reg], upperWrite.lanes, ready);
-            st.regReady[upperWrite.reg] = std::max(st.regReady[upperWrite.reg], ready);
+            addLanes(write, upperWrite.reg, upperWrite.lanes);
+            checkHazardModel(vfLatency(d.upperUsage) == VU::kFmacLatency, "VF latency");
         }
-        for (uint32_t pending = d.lowerUsage.viWrite & 0xFFFEu; pending != 0u; pending &= pending - 1u)
-            vu.m_viReady[static_cast<uint32_t>(std::countr_zero(pending))] =
-                cycle + (d.lowerUsage.viLatency != 0u ? d.lowerUsage.viLatency : d.lowerUsage.latency);
-        if (d.upperUsage.accWrite != 0u)
-            setLanes(vu.m_accReady, d.upperUsage.accWrite, cycle + VU::kAccForwardLatency);
+        p.vfRead = _mm_load_si128(reinterpret_cast<const __m128i *>(read));
+        p.vfWrite = _mm_load_si128(reinterpret_cast<const __m128i *>(write));
+
+        uint32_t viRead = d.stallViRead; // VI00 already excluded
+        checkHazardModel(std::popcount(viRead) <= 2, "VI reads");
+        p.viReadA = viRead != 0u ? static_cast<uint8_t>(std::countr_zero(viRead)) : kNoViRead;
+        viRead &= viRead - 1u;
+        p.viReadB = viRead != 0u ? static_cast<uint8_t>(std::countr_zero(viRead)) : kNoViRead;
+        const uint32_t viWrite = d.lowerUsage.viWrite & 0xFFFEu;
+        checkHazardModel(std::popcount(viWrite) <= 1, "VI writes");
+        p.viWriteReg = viWrite != 0u ? static_cast<uint8_t>(std::countr_zero(viWrite)) : kNoViWrite;
+        p.viLatency = viWrite != 0u ? static_cast<uint8_t>(d.lowerUsage.viLatency != 0u ? d.lowerUsage.viLatency
+                                                                                          : d.lowerUsage.latency)
+                                    : 0u;
+    }
+
+    // The hazard model holds for the decoder's table as it is (every VF latency 4, at most two VI reads and
+    // one VI write per pair); reported once if that ever changes.
+    static void checkHazardModel(bool holds, const char *what)
+    {
+        static bool reported = false;
+        if (!holds && !reported)
+        {
+            reported = true;
+            std::fprintf(stderr, "[vu1-native] AVISO: modelo de hazards nao cobre este par (%s); ver vu1-native.md\n", what);
+        }
+    }
+    static_assert(VU::kFmacLatency == 4u, "the hazard ring keeps the VF writes of the last three pairs (latency 4)");
+
+    // Ready cycle of the pair's register reads (calculatePairReadyCycle without the FDIV/EFU/PATH1 terms).
+    static __forceinline uint64_t hazardReady(const State &st, const NPair &p, uint64_t cycle)
+    {
+        const HazardRing &r = st.ring;
+        const __m128i read = p.vfRead;
+        const uint64_t viReady = std::max(st.viReady[p.viReadA], st.viReady[p.viReadB]);
+        // Newest three VF ring entries; hit = ~0 on a conflict.
+        const uint32_t s1 = (r.next - 1u) & 3u;
+        const uint32_t s2 = (r.next - 2u) & 3u;
+        const uint32_t s3 = (r.next - 3u) & 3u;
+        const uint64_t hit1 = static_cast<uint64_t>(_mm_testz_si128(read, r.vf[s1])) - 1u;
+        const uint64_t hit2 = static_cast<uint64_t>(_mm_testz_si128(read, r.vf[s2])) - 1u;
+        const uint64_t hit3 = static_cast<uint64_t>(_mm_testz_si128(read, r.vf[s3])) - 1u;
+        const uint64_t vfReady = std::max(std::max((r.cycle[s1] + VU::kFmacLatency) & hit1,
+                                                   (r.cycle[s2] + VU::kFmacLatency) & hit2),
+                                          (r.cycle[s3] + VU::kFmacLatency) & hit3);
+        return std::max(cycle, std::max(viReady, vfReady)); // ACC (forwarded after one cycle) is always ready
+    }
+
+    // calculatePairReadyCycle's terms for FDIV/EFU/PATH1 (fullStall pairs), with vu.m_cycle == cycle.
+    static inline uint64_t unitReady(const VU &vu, const NPair &p, uint64_t ready)
+    {
+        const VU::InstructionUsage &lu = p.d.lowerUsage;
+        if (lu.pipeline == VU::PipelineFdiv && vu.m_fdiv.valid)
+            ready = std::max(ready, vu.m_fdiv.readyCycle);
+        if (lu.pipeline == VU::PipelineEfu)
+            ready = std::max(ready, vu.m_efuResourceReady);
+        if (lu.waitQ && vu.m_fdiv.valid)
+            ready = std::max(ready, vu.m_fdiv.readyCycle);
+        if (lu.waitP)
+        {
+            for (const VU::ScalarPipelineEntry &entry : vu.m_efu)
+                if (entry.valid)
+                    ready = std::max(ready, entry.readyCycle);
+        }
+        if (lu.pipeline == VU::PipelineXgkick && vu.m_xgkick.active)
+            ready = std::max(ready, vu.m_cycle + 1u);
+        return ready;
+    }
+
+    // Ready cycle of a pair, as calculatePairReadyCycle (vu.m_cycle == cycle). While the interpreter's tables
+    // may still hold pending writes of an interpreter run (tableHorizon), they are the source of truth.
+    static __forceinline uint64_t readyCycle(VU &vu, const State &st, const NPair &p, uint64_t cycle)
+    {
+        if (cycle < st.tableHorizon) [[unlikely]]
+            return vu.calculatePairReadyCycle(p.d);
+        const uint64_t ready = hazardReady(st, p, cycle);
+        return p.fullStall ? unitReady(vu, p, ready) : ready;
+    }
+
+    // Replaces markPairWrites: the pair's VF writes become the newest ring entry and its VI write gets its
+    // ready cycle.
+    static __forceinline void ringPush(VU &vu, State &st, const NPair &p, uint64_t cycle)
+    {
+        HazardRing &r = st.ring;
+        const uint32_t slot = r.next & 3u;
+        r.vf[slot] = p.vfWrite;
+        r.cycle[slot] = cycle;
+        r.writeReady[slot] = cycle + p.maxLatency;
+        r.next = slot + 1u;
+        st.viReady[p.viWriteReg] = cycle + p.viLatency;
+        if (cycle < st.tableHorizon) [[unlikely]]
+            vu.markPairWrites(p.d); // keep the tables exact while they are read (vu.m_cycle == cycle)
+    }
+
+    // End of a native run: the pending writes into the interpreter's tables (VF ring oldest first, so the
+    // newest wins), so that an interpreter run that follows on this instance sees the same stalls.
+    static void materializeTables(VU &vu, const State &st)
+    {
+        const HazardRing &r = st.ring;
+        for (uint32_t back = 4; back >= 1u; --back)
+        {
+            const uint32_t slot = (r.next - back) & 3u;
+            alignas(16) uint64_t lanes[2];
+            _mm_store_si128(reinterpret_cast<__m128i *>(lanes), r.vf[slot]);
+            for (uint32_t half = 0; half < 2u; ++half)
+            {
+                for (uint64_t bits = lanes[half]; bits != 0u; bits &= bits - 1u)
+                {
+                    const uint32_t bit = half * 64u + static_cast<uint32_t>(std::countr_zero(bits));
+                    vu.m_vfReady[bit >> 2][bit & 3u] = r.cycle[slot] + VU::kFmacLatency;
+                }
+            }
+        }
+        for (uint32_t reg = 0; reg < 16u; ++reg)
+            vu.m_viReady[reg] = st.viReady[reg];
+    }
+
+    // Start of a native run after an interpreter run on this instance: its tables decide until their last
+    // pending write is ready; the VF ring (older than those writes) is dropped and the VI table taken over.
+    static void adoptTables(VU &vu, State &st)
+    {
+        uint64_t horizon = 0u;
+        for (const std::array<uint64_t, 4> &row : vu.m_vfReady)
+            for (uint64_t ready : row)
+                horizon = std::max(horizon, ready);
+        for (uint64_t ready : vu.m_viReady)
+            horizon = std::max(horizon, ready);
+        for (uint64_t ready : vu.m_accReady)
+            horizon = std::max(horizon, ready);
+        st.tableHorizon = horizon;
+        st.ring = HazardRing{};
+        for (uint32_t reg = 0; reg < 16u; ++reg)
+            st.viReady[reg] = vu.m_viReady[reg];
+        st.viReady[kNoViRead] = 0u;
+        st.tablesDirty = false;
     }
 
     // commitReadyPipelines for the queues the native path uses (flags, FDIV, EFU); same order and effects.
@@ -979,46 +1200,75 @@ struct VU1InterpreterAccess::Native
     }
 
     // ------------------------------------------------------------------------------------------ upper ops
-    static inline void upperFmac(VU &vu, const NPair &p)
+    // Each FMAC form is its own function (template on the op, the right operand, the target and whether the
+    // flag entry is elided), chosen at translation: no per-pair switch inside, and the vectors stay in
+    // registers through the flag computation.
+    static constexpr ExactKind kindOf(uint8_t op)
     {
-        VU1State &s = vu.m_state;
-        __m128 left = norm4(s.vf[p.fs]);
-        __m128 right;
-        switch (p.right)
+        switch (op)
         {
-        case R_BC: right = _mm_set1_ps(VU::normalizeOperand(s.vf[p.ft][p.bc])); break;
-        case R_Q: right = _mm_set1_ps(VU::normalizeOperand(s.q)); break;
-        case R_I: right = _mm_set1_ps(VU::normalizeOperand(s.i)); break;
-        default: right = norm4(s.vf[p.ft]); break;
+        case F_ADD: return ExactKind::Add;
+        case F_SUB: return ExactKind::Sub;
+        case F_MUL: return ExactKind::Mul;
+        case F_MADD: return ExactKind::Madd;
+        default: return ExactKind::Msub;
         }
-        __m128 result;
-        __m128 acc = _mm_setzero_ps();
-        switch (p.fop)
-        {
-        case F_ADD: result = _mm_add_ps(left, right); break;
-        case F_SUB: result = _mm_sub_ps(left, right); break;
-        case F_MUL: result = _mm_mul_ps(left, right); break;
-        case F_MADD: acc = norm4(s.acc); result = _mm_fmadd_ps(left, right, acc); break;
-        default: acc = norm4(s.acc); result = _mm_fnmadd_ps(left, right, acc); break;
-        }
-        finishFmac(vu, p, left, right, acc, result, p.dest, p.toAcc ? s.acc : s.vf[p.fd]);
     }
 
-    static inline void upperOpm(VU &vu, const NPair &p, bool msub)
+    template <uint8_t Op, uint8_t Right, bool ToAcc, bool Elide>
+    static void upperFmacT(VU &vu, const NPair &p)
+    {
+        VU1State &s = vu.m_state;
+        const __m128 left = norm4(s.vf[p.fs]);
+        __m128 right;
+        if constexpr (Right == R_BC)
+            right = _mm_set1_ps(VU::normalizeOperand(s.vf[p.ft][p.bc]));
+        else if constexpr (Right == R_Q)
+            right = _mm_set1_ps(VU::normalizeOperand(s.q));
+        else if constexpr (Right == R_I)
+            right = _mm_set1_ps(VU::normalizeOperand(s.i));
+        else
+            right = norm4(s.vf[p.ft]);
+        __m128 acc = _mm_setzero_ps();
+        __m128 result;
+        if constexpr (Op == F_ADD)
+            result = _mm_add_ps(left, right);
+        else if constexpr (Op == F_SUB)
+            result = _mm_sub_ps(left, right);
+        else if constexpr (Op == F_MUL)
+            result = _mm_mul_ps(left, right);
+        else if constexpr (Op == F_MADD)
+        {
+            acc = norm4(s.acc);
+            result = _mm_fmadd_ps(left, right, acc);
+        }
+        else
+        {
+            acc = norm4(s.acc);
+            result = _mm_fnmadd_ps(left, right, acc);
+        }
+        finishFmac<kindOf(Op), Elide>(vu, p, left, right, acc, result, p.dest, p.laneBits, ToAcc ? s.acc : s.vf[p.fd]);
+    }
+
+    template <bool Msub, bool Elide>
+    static void upperOpmT(VU &vu, const NPair &p)
     {
         VU1State &s = vu.m_state;
         const __m128 vs = norm4(s.vf[p.fs]);
         const __m128 vt = norm4(s.vf[p.ft]);
         const __m128 left = _mm_shuffle_ps(vs, vs, _MM_SHUFFLE(3, 0, 2, 1));  // y z x w
         const __m128 right = _mm_shuffle_ps(vt, vt, _MM_SHUFFLE(3, 1, 0, 2)); // z x y w
-        const __m128 acc = msub ? norm4(s.acc) : _mm_setzero_ps();
-        const __m128 result = msub ? _mm_fnmadd_ps(left, right, acc) : _mm_mul_ps(left, right);
-        finishFmac(vu, p, left, right, acc, result, 0xEu, msub ? s.vf[p.fd] : s.acc);
+        const __m128 acc = Msub ? norm4(s.acc) : _mm_setzero_ps();
+        const __m128 result = Msub ? _mm_fnmadd_ps(left, right, acc) : _mm_mul_ps(left, right);
+        finishFmac<Msub ? ExactKind::OpMsub : ExactKind::OpMula, Elide>(vu, p, left, right, acc, result, 0xEu,
+                                                                         destBits(0xEu), Msub ? s.vf[p.fd] : s.acc);
     }
 
-    // Flags of an FMAC result (vector fast path of fmacResultFlags), flag entry, and the masked store.
-    static inline void finishFmac(VU &vu, const NPair &p, __m128 left, __m128 right, __m128 acc, __m128 result,
-                                  uint8_t dest, float *target)
+    // Flags of an FMAC result (vector fast path of fmacResultFlags), flag entry (or only its sticky bits when
+    // the entry is elided, as pushFmacFlags does), and the masked store.
+    template <ExactKind Kind, bool Elide>
+    static __forceinline void finishFmac(VU &vu, const NPair &p, __m128 left, __m128 right, __m128 acc, __m128 result,
+                                         uint8_t dest, uint32_t lanes, float *target)
     {
         const __m128i bits = _mm_castps_si128(result);
         const __m128i magnitude = _mm_and_si128(bits, _mm_set1_epi32(0x7FFFFFFF));
@@ -1026,14 +1276,12 @@ struct VU1InterpreterAccess::Native
         // Not representable as is: nonzero denormal, or FLT_MAX and beyond (the interpreter's exact path).
         const __m128i odd = _mm_or_si128(_mm_andnot_si128(isZero, _mm_cmpgt_epi32(_mm_set1_epi32(0x00800000), magnitude)),
                                          _mm_cmpgt_epi32(magnitude, _mm_set1_epi32(0x7F7FFFFE)));
-        const uint32_t lanes = destBits(dest);
         const uint32_t oddLanes = static_cast<uint32_t>(_mm_movemask_ps(_mm_castsi128_ps(odd))) & lanes;
         const uint32_t zeroLanes = static_cast<uint32_t>(_mm_movemask_ps(_mm_castsi128_ps(isZero))) & lanes;
         bool exact = oddLanes != 0u;
         if (!exact && zeroLanes != 0u)
         {
-            const ExactKind kind = static_cast<ExactKind>(p.exact);
-            if (kind == ExactKind::Mul || kind == ExactKind::OpMula)
+            if constexpr (Kind == ExactKind::Mul || Kind == ExactKind::OpMula)
             {
                 // A zero product is exact only when an operand is zero.
                 const __m128 zero = _mm_setzero_ps();
@@ -1041,13 +1289,13 @@ struct VU1InterpreterAccess::Native
                     _mm_movemask_ps(_mm_or_ps(_mm_cmpeq_ps(left, zero), _mm_cmpeq_ps(right, zero))));
                 exact = (zeroLanes & ~operandZero) != 0u;
             }
-            else if (kind != ExactKind::Add && kind != ExactKind::Sub)
+            else if constexpr (Kind != ExactKind::Add && Kind != ExactKind::Sub)
             {
                 // Fused multiply-add zero: exact only when acc +/- left*right is exactly zero (the float*float
                 // product is exact in double, so compare it with acc there); otherwise it may be an underflow.
                 const __m256d product = _mm256_mul_pd(_mm256_cvtps_pd(left), _mm256_cvtps_pd(right));
                 __m256d accWide = _mm256_cvtps_pd(acc);
-                if (kind == ExactKind::Madd)
+                if constexpr (Kind == ExactKind::Madd)
                     accWide = _mm256_sub_pd(_mm256_setzero_pd(), accWide);
                 const uint32_t cancels =
                     static_cast<uint32_t>(_mm256_movemask_pd(_mm256_cmp_pd(product, accWide, _CMP_EQ_OQ)));
@@ -1055,7 +1303,7 @@ struct VU1InterpreterAccess::Native
             }
         }
         NSTAT(fmac);
-        if (exact)
+        if (exact) [[unlikely]]
         {
             NSTAT(exactFlags);
             if (oddLanes != 0u)
@@ -1064,59 +1312,92 @@ struct VU1InterpreterAccess::Native
                 NSTAT(exactZero);
             alignas(16) float values[4];
             _mm_store_ps(values, result);
-            exactFlags(vu, p.d.upper, values, dest);
+            exactFlags(vu, p.d.upper, values, dest); // pushFmacFlags reads elideNow (== Elide)
             storeDest(target, _mm_load_ps(values), dest);
             return;
         }
 
         const uint32_t signLanes = static_cast<uint32_t>(_mm_movemask_ps(result)) & lanes;
-        const uint32_t mac = kRev4[zeroLanes] | (static_cast<uint32_t>(kRev4[signLanes]) << 4);
-        const uint32_t status = (zeroLanes != 0u ? 0x1u : 0u) | (signLanes != 0u ? 0x2u : 0u);
         uint32_t extraSticky = 0u;
-        const ExactKind kind = static_cast<ExactKind>(p.exact);
-        if (kind == ExactKind::Madd || kind == ExactKind::Msub || kind == ExactKind::OpMsub)
+        if constexpr (Kind == ExactKind::Madd || Kind == ExactKind::Msub || Kind == ExactKind::OpMsub)
         {
-            // Sticky flags of the product itself, from the exact float*float product in double.
+            extraSticky = productSticky(left, right, lanes);
+        }
+        const uint32_t status = (zeroLanes != 0u ? 0x1u : 0u) | (signLanes != 0u ? 0x2u : 0u);
+        State &st = state(vu);
+        if constexpr (Elide)
+        {
+            st.pendingSticky |= status | extraSticky;
+        }
+        else
+        {
+            FlagEntry &entry = pushFlag(vu, W_MAC | W_STATUS);
+            entry.mac = kRev4[zeroLanes] | (static_cast<uint32_t>(kRev4[signLanes]) << 4);
+            entry.status = status;
+            entry.extraSticky = extraSticky | st.pendingSticky;
+            st.pendingSticky = 0u;
+        }
+        storeDest(target, result, dest);
+    }
+
+    // Sticky flags (Z S U O as 1 2 5 8) of the products left*right of the lanes, as the exact float*float
+    // product in double gives them. The operands are normalized (zero or normal), so the sign is the XOR of
+    // the signs, the product is zero only when an operand is, and with biased exponents el, er a nonzero product
+    // lies in [2^(el+er-254), 2^(el+er-252)): no overflow (> FLT_MAX) for el+er <= 379, no underflow
+    // (< FLT_MIN) for el+er >= 128. Only lanes outside that range need the double product.
+    static __forceinline uint32_t productSticky(__m128 left, __m128 right, uint32_t lanes)
+    {
+        const __m128i exponentMask = _mm_set1_epi32(0xFF);
+        const __m128i el = _mm_and_si128(_mm_srli_epi32(_mm_castps_si128(left), 23), exponentMask);
+        const __m128i er = _mm_and_si128(_mm_srli_epi32(_mm_castps_si128(right), 23), exponentMask);
+        const __m128i zeroOperand =
+            _mm_or_si128(_mm_cmpeq_epi32(el, _mm_setzero_si128()), _mm_cmpeq_epi32(er, _mm_setzero_si128()));
+        const __m128i sum = _mm_add_epi32(el, er);
+        const __m128i outside =
+            _mm_or_si128(_mm_cmpgt_epi32(_mm_set1_epi32(128), sum), _mm_cmpgt_epi32(sum, _mm_set1_epi32(379)));
+        const uint32_t zero = static_cast<uint32_t>(_mm_movemask_ps(_mm_castsi128_ps(zeroOperand))) & lanes;
+        const uint32_t negative = static_cast<uint32_t>(_mm_movemask_ps(_mm_xor_ps(left, right))) & lanes;
+        uint32_t sticky = (negative != 0u ? 0x2u : 0u) | (zero != 0u ? 0x1u : 0u);
+        const uint32_t risky =
+            static_cast<uint32_t>(_mm_movemask_ps(_mm_castsi128_ps(_mm_andnot_si128(zeroOperand, outside)))) & lanes;
+        if (risky != 0u) [[unlikely]]
+        {
             const __m256d product = _mm256_mul_pd(_mm256_cvtps_pd(left), _mm256_cvtps_pd(right));
             const __m256d absolute = _mm256_andnot_pd(_mm256_set1_pd(-0.0), product);
-            const uint32_t negative = static_cast<uint32_t>(_mm256_movemask_pd(product)) & lanes;
-            const uint32_t zero =
-                static_cast<uint32_t>(_mm256_movemask_pd(_mm256_cmp_pd(absolute, _mm256_setzero_pd(), _CMP_EQ_OQ))) & lanes;
             const uint32_t over = static_cast<uint32_t>(_mm256_movemask_pd(_mm256_cmp_pd(
                                       absolute, _mm256_set1_pd(static_cast<double>(std::numeric_limits<float>::max())),
                                       _CMP_GT_OQ))) & lanes;
             const uint32_t under = static_cast<uint32_t>(_mm256_movemask_pd(_mm256_cmp_pd(
                                        absolute, _mm256_set1_pd(static_cast<double>(std::numeric_limits<float>::min())),
                                        _CMP_LT_OQ))) & lanes & ~zero;
-            extraSticky = (negative != 0u ? 0x2u : 0u) | (zero != 0u ? 0x1u : 0u) | (over != 0u ? 0x8u : 0u) |
-                          (under != 0u ? 0x5u : 0u);
+            sticky |= (over != 0u ? 0x8u : 0u) | (under != 0u ? 0x5u : 0u);
         }
-        pushFmacFlags(vu, mac, status, extraSticky);
-        storeDest(target, result, dest);
+        return sticky;
     }
 
-    static inline void upperMinMax(VU &vu, const NPair &p, bool isMax)
+    template <bool IsMax, uint8_t Right>
+    static void upperMinMaxT(VU &vu, const NPair &p)
     {
         VU1State &s = vu.m_state;
         const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i *>(s.vf[p.fs]));
         __m128i y;
-        switch (p.right)
-        {
-        case R_BC: y = _mm_castps_si128(_mm_set1_ps(VU::normalizeOperand(s.vf[p.ft][p.bc]))); break;
-        case R_I: y = _mm_castps_si128(_mm_set1_ps(s.i)); break;
-        default: y = _mm_loadu_si128(reinterpret_cast<const __m128i *>(s.vf[p.ft])); break;
-        }
+        if constexpr (Right == R_BC)
+            y = _mm_castps_si128(_mm_set1_ps(VU::normalizeOperand(s.vf[p.ft][p.bc])));
+        else if constexpr (Right == R_I)
+            y = _mm_castps_si128(_mm_set1_ps(s.i));
+        else
+            y = _mm_loadu_si128(reinterpret_cast<const __m128i *>(s.vf[p.ft]));
         // Raw-bit compare as vuMaxRaw/vuMinRaw: both negative -> the smaller integer is the larger float.
         const __m128 bothNegative = _mm_castsi128_ps(_mm_srai_epi32(_mm_and_si128(x, y), 31));
         const __m128 xGreater = _mm_castsi128_ps(_mm_cmpgt_epi32(x, y));
         const __m128 yGreater = _mm_castsi128_ps(_mm_cmpgt_epi32(y, x));
-        const __m128 pickX = isMax ? _mm_blendv_ps(xGreater, yGreater, bothNegative)
+        const __m128 pickX = IsMax ? _mm_blendv_ps(xGreater, yGreater, bothNegative)
                                    : _mm_blendv_ps(yGreater, xGreater, bothNegative);
         const __m128 result = _mm_blendv_ps(_mm_castsi128_ps(y), _mm_castsi128_ps(x), pickX);
         storeDest(s.vf[p.fd], result, p.dest);
     }
 
-    static inline void upperItof(VU &vu, const NPair &p)
+    static void upperItof(VU &vu, const NPair &p)
     {
         VU1State &s = vu.m_state;
         const __m128i value = _mm_loadu_si128(reinterpret_cast<const __m128i *>(s.vf[p.fs]));
@@ -1126,7 +1407,7 @@ struct VU1InterpreterAccess::Native
         storeDest(s.vf[p.fd], result, p.dest);
     }
 
-    static inline void upperFtoi(VU &vu, const NPair &p)
+    static void upperFtoi(VU &vu, const NPair &p)
     {
         VU1State &s = vu.m_state;
         // vuFloatToInt: the product by a power of two is exact (or overflows to inf, which saturates anyway).
@@ -1137,28 +1418,77 @@ struct VU1InterpreterAccess::Native
         storeDest(s.vf[p.fd], result, p.dest);
     }
 
-    static inline void upperAbs(VU &vu, const NPair &p)
+    static void upperAbs(VU &vu, const NPair &p)
     {
         VU1State &s = vu.m_state;
         const __m128 result = _mm_and_ps(norm4(s.vf[p.fs]), _mm_castsi128_ps(_mm_set1_epi32(0x7FFFFFFF)));
         storeDest(s.vf[p.fd], result, p.dest);
     }
 
-    static inline void execUpper(VU &vu, const NPair &p)
+    static void upperClipFn(VU &vu, const NPair &p) { upperClip(vu, p.fs, p.ft); }
+    static void upperNop(VU &, const NPair &) {}
+    static void upperGeneric(VU &vu, const NPair &p)
+    {
+        NSTAT(genericUpper);
+        vu.execUpper(p.d.upper);
+    }
+
+    template <uint8_t Op, uint8_t Right>
+    static UpperFn fmacHandler(bool toAcc, bool elide)
+    {
+        if (toAcc)
+            return elide ? &upperFmacT<Op, Right, true, true> : &upperFmacT<Op, Right, true, false>;
+        return elide ? &upperFmacT<Op, Right, false, true> : &upperFmacT<Op, Right, false, false>;
+    }
+
+    template <uint8_t Op>
+    static UpperFn fmacHandler(uint8_t right, bool toAcc, bool elide)
+    {
+        switch (right)
+        {
+        case R_BC: return fmacHandler<Op, R_BC>(toAcc, elide);
+        case R_Q: return fmacHandler<Op, R_Q>(toAcc, elide);
+        case R_I: return fmacHandler<Op, R_I>(toAcc, elide);
+        default: return fmacHandler<Op, R_VEC>(toAcc, elide);
+        }
+    }
+
+    template <bool IsMax>
+    static UpperFn minMaxHandler(uint8_t right)
+    {
+        switch (right)
+        {
+        case R_BC: return &upperMinMaxT<IsMax, R_BC>;
+        case R_I: return &upperMinMaxT<IsMax, R_I>;
+        default: return &upperMinMaxT<IsMax, R_VEC>;
+        }
+    }
+
+    // The handler of the pair's upper op (classifyUpper already ran). elide: the variant that only keeps the
+    // sticky bits of its MAC/status entry.
+    static UpperFn upperHandler(const NPair &p, bool elide)
     {
         switch (p.uk)
         {
-        case U_NOP: return;
-        case U_FMAC: upperFmac(vu, p); return;
-        case U_MAX: upperMinMax(vu, p, true); return;
-        case U_MINI: upperMinMax(vu, p, false); return;
-        case U_ITOF: upperItof(vu, p); return;
-        case U_FTOI: upperFtoi(vu, p); return;
-        case U_ABS: upperAbs(vu, p); return;
-        case U_OPMULA: upperOpm(vu, p, false); return;
-        case U_OPMSUB: upperOpm(vu, p, true); return;
-        case U_CLIP: upperClip(vu, p.fs, p.ft); return;
-        default: NSTAT(genericUpper); vu.execUpper(p.d.upper); return;
+        case U_NOP: return &upperNop;
+        case U_FMAC:
+            switch (p.fop)
+            {
+            case F_ADD: return fmacHandler<F_ADD>(p.right, p.toAcc, elide);
+            case F_SUB: return fmacHandler<F_SUB>(p.right, p.toAcc, elide);
+            case F_MUL: return fmacHandler<F_MUL>(p.right, p.toAcc, elide);
+            case F_MADD: return fmacHandler<F_MADD>(p.right, p.toAcc, elide);
+            default: return fmacHandler<F_MSUB>(p.right, p.toAcc, elide);
+            }
+        case U_MAX: return minMaxHandler<true>(p.right);
+        case U_MINI: return minMaxHandler<false>(p.right);
+        case U_ITOF: return &upperItof;
+        case U_FTOI: return &upperFtoi;
+        case U_ABS: return &upperAbs;
+        case U_OPMULA: return elide ? &upperOpmT<false, true> : &upperOpmT<false, false>;
+        case U_OPMSUB: return elide ? &upperOpmT<true, true> : &upperOpmT<true, false>;
+        case U_CLIP: return &upperClipFn;
+        default: return &upperGeneric;
         }
     }
 
@@ -1402,14 +1732,22 @@ struct VU1InterpreterAccess::Native
     {
         // Only the interpreter's own code memory is cacheable (generation-tracked).
         const bool isVu1 = vu.m_unit == VU::Unit::VU1;
+        State &st = state(vu);
         if (memory == nullptr || vuCode != (isVu1 ? memory->getVU1Code() : memory->getVU0Code()) || dataSize == 0u || (dataSize & (dataSize - 1u)) != 0u ||
             codeSize > kPairs * 8u)
+        {
+            st.tablesDirty = true; // the interpreter runs this call and keeps its own ready tables
             return false;
-        State &st = state(vu);
+        }
         if (st.cache == nullptr)
             st.cache = new (std::nothrow) Cache();
         if (st.cache == nullptr)
+        {
+            st.tablesDirty = true;
             return false;
+        }
+        if (st.tablesDirty) [[unlikely]]
+            adoptTables(vu, st);
         Cache &cache = *st.cache;
         const uint64_t generation = isVu1 ? memory->getVU1CodeGeneration() : memory->getVU0CodeGeneration();
         st.pcMask = vu.microAddressMask();
@@ -1450,6 +1788,13 @@ struct VU1InterpreterAccess::Native
         const uint64_t budgetEnd = vu.m_cycle + maxCycles;
         bool programEnded = false;
         NSTAT(runs);
+        // Pairs that only the general path handles: a delay slot (branch or E bit pending), the pair after a
+        // halting branch, or VF00/VI00 not as every pair leaves them (only possible before the first pair of a
+        // run; the lean path restores them only after a pair that writes them). Changes only in the general path.
+        const uint64_t horizon = st.tableHorizon;
+        bool generalOnly = (s.branchPending | s.ebit | s.haltAfterDelaySlot) != 0 || s.vi[0] != 0 ||
+                           _mm_movemask_epi8(_mm_cmpeq_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i *>(s.vf[0])),
+                                                             _mm_setr_epi32(0, 0, 0, 0x3F800000))) != 0xFFFF;
 
         while (vu.m_cycle < budgetEnd && !vu.m_stopRequested)
         {
@@ -1458,6 +1803,50 @@ struct VU1InterpreterAccess::Native
             if (s.pc + 8u > codeSize)
                 break;
             const NPair &p = fetch(vu, cache, vuCode, s.pc);
+            NSTAT(pairs);
+            if (p.fast && !generalOnly && cycle >= horizon)
+            {
+                // Lean path (classifyFast): the same steps as below with everything this pair cannot need left
+                // out. Not in a delay slot, so its MAC/status entry may be elided when the translation allows.
+                const uint64_t ready = hazardReady(st, p, cycle);
+                if (ready > cycle) [[unlikely]]
+                {
+                    NSTAT(stalls);
+                    if (ready >= budgetEnd)
+                    {
+                        kickCatchUp(vu, st, budgetEnd);
+                        syncTo(vu, budgetEnd);
+                        vu.m_cycle = budgetEnd;
+                        break;
+                    }
+                    cycle = ready;
+                    vu.m_cycle = cycle;
+                    syncTo(vu, cycle);
+                }
+                st.elideNow = p.elideFlags;
+                const uint8_t writtenVi = p.writtenVi;
+                const int32_t oldVi = s.vi[writtenVi];
+                p.upperFn(vu, p);
+                execLower(vu, st, p);
+                vu.m_viBranchBackupValid = false;
+                s.vi[writtenVi] = static_cast<int16_t>(s.vi[writtenVi]); // VI write queue truncation (VI00: no-op)
+                ringPush(vu, st, p, cycle);
+                if (p.needBackup)
+                {
+                    vu.m_viBranchBackupValue = oldVi;
+                    vu.m_viBranchBackupReg = writtenVi;
+                    vu.m_viBranchBackupValid = true;
+                }
+                if (p.touchesZero)
+                {
+                    _mm_storeu_ps(s.vf[0], _mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f));
+                    s.vi[0] = 0;
+                }
+                const uint32_t nextPc = s.pc + 8u;
+                s.pc = nextPc >= codeSize ? 0u : nextPc;
+                vu.m_cycle = cycle + 1u;
+                continue;
+            }
             if (p.reserved)
             {
                 vu.reportReservedInstruction(p.d.upperUsage.reserved, p.d.upperUsage.reserved ? p.d.upper : p.d.lower);
@@ -1469,7 +1858,6 @@ struct VU1InterpreterAccess::Native
             if (p.lk == L_XGKICK && vu.m_xgkick.active)
                 kickDone = kickFinish(vu, st);
             uint64_t ready = std::max(readyCycle(vu, st, p, cycle), kickDone);
-            NSTAT(pairs);
             if (ready > cycle)
             {
                 NSTAT(stalls);
@@ -1486,11 +1874,12 @@ struct VU1InterpreterAccess::Native
             }
 
             st.elideNow = p.elideFlags && !s.branchPending && !s.ebit && !s.haltAfterDelaySlot;
+            const UpperFn upper = st.elideNow ? p.upperFn : p.upperFnFull;
             const uint8_t writtenVi = p.writtenVi;
             const int32_t oldVi = writtenVi != 0u ? s.vi[writtenVi] : 0;
             if (p.d.iBit)
             {
-                execUpper(vu, p);
+                upper(vu, p);
                 s.i = p.iValue;
             }
             else if (p.d.upperVfShadowReg != 0u)
@@ -1498,7 +1887,7 @@ struct VU1InterpreterAccess::Native
                 // The lower op reads (and may not overwrite) the upper's destination as it was before the pair.
                 float *const shadowed = s.vf[p.d.upperVfShadowReg];
                 const __m128 before = _mm_loadu_ps(shadowed);
-                execUpper(vu, p);
+                upper(vu, p);
                 const __m128 upperValue = _mm_loadu_ps(shadowed);
                 _mm_storeu_ps(shadowed, before);
                 execLower(vu, st, p);
@@ -1506,16 +1895,14 @@ struct VU1InterpreterAccess::Native
             }
             else
             {
-                execUpper(vu, p);
+                upper(vu, p);
                 execLower(vu, st, p);
             }
 
             vu.m_viBranchBackupValid = false;
             if (writtenVi != 0u)
                 s.vi[writtenVi] = static_cast<int16_t>(s.vi[writtenVi]); // as committed by the VI write queue
-            markWrites(vu, st, p, cycle);
-            if (p.maxLatency != 0u)
-                st.maxWriteReady = std::max(st.maxWriteReady, cycle + p.maxLatency);
+            ringPush(vu, st, p, cycle);
             if (writtenVi != 0u && p.delaysBranch)
             {
                 vu.m_viBranchBackupValue = oldVi;
@@ -1576,6 +1963,7 @@ struct VU1InterpreterAccess::Native
             vu.m_cycle = cycle + 1u;
             if (programEnded)
                 break;
+            generalOnly = (s.branchPending | s.ebit | s.haltAfterDelaySlot) != 0; // VF00/VI00 restored just above
         }
 
         if (programEnded)
@@ -1584,7 +1972,8 @@ struct VU1InterpreterAccess::Native
             uint64_t end = vu.m_cycle;
             if (vu.m_xgkick.active)
                 end = std::max(end, kickFinish(vu, st));
-            end = std::max(end, st.maxWriteReady);
+            for (uint64_t ready : st.ring.writeReady) // older pairs' writes are ready before m_cycle
+                end = std::max(end, ready);
             while (vu.m_nextCommitCycle != ~0ull)
             {
                 vu.m_cycle = vu.m_nextCommitCycle;
@@ -1603,6 +1992,7 @@ struct VU1InterpreterAccess::Native
             syncTo(vu, vu.m_cycle);
         }
         s.cycles = vu.m_cycle;
+        materializeTables(vu, st);
         if (useVuRounding && previousRoundingMode != -1)
             std::fesetround(previousRoundingMode);
         return true;
@@ -1631,9 +2021,11 @@ bool VU1InterpreterAccess::nativeRun(VU1Interpreter &vu, uint8_t *vuCode, uint32
 void VU1InterpreterAccess::nativeReset(VU1Interpreter &vu)
 {
     Native::State &st = Native::state(vu);
-    st.maxWriteReady = 0;
+    st.ring = Native::HazardRing{};
+    std::memset(st.viReady, 0, sizeof(st.viReady));
     st.kickCycle = 0;
-    std::memset(st.regReady, 0, sizeof(st.regReady));
+    st.tableHorizon = 0;
+    st.tablesDirty = false;
     st.flagHead = 0;
     st.flagTail = 0;
     st.pendingSticky = 0;

@@ -12,6 +12,7 @@
 #include "game_overrides.h"
 #include "ps2_frame_flips.h"
 #include "ps2_log.h"
+#include "ps2_native_localized_install.h"
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "ps2_video_clock.h"
@@ -19,6 +20,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+
+// Localized copies of the collision routines (ghost_pc/recomp/localize.txt, ghost_pc/docs/native-collision.md).
+// Generated from this build's own runner sources by tools/localize_guest_functions.py; derived from the game's
+// code, so it lives in the (git-ignored) generated tree and may be absent: then the generated code simply runs.
+#if __has_include("../runner/ghost_native_collision.inc")
+#include "../runner/ghost_native_collision.inc"
+#define GHOST_HAS_NATIVE_COLLISION 1
+#endif
 
 namespace
 {
@@ -132,10 +141,30 @@ namespace
         runtime.replaceFunction(kFrameWaitAddress, frameWaitWrapper);
     }
 
+    // Collision (FUN_001bf940 segment/sphere vs. triangles, FUN_001bf590 sphere tree walk; ~25% of the game thread
+    // at 60 frames/s) as localized copies: same code, guest registers in host locals. PS2X_GHOST_NATIVE=0 turns
+    // them off; PS2X_GHOST_NATIVE_VERIFY=1 (or =full) runs the original and compares the copy in a shadow;
+    // PS2X_GHOST_NATIVE_VERIFY_EVERY=N checks one segment in N.
+    void applyNativeCollision(PS2Runtime &runtime)
+    {
+#if defined(GHOST_HAS_NATIVE_COLLISION)
+        const ps2_native_localized::Options options = ps2_native_localized::optionsFromEnvironment(
+            "PS2X_GHOST_NATIVE", "PS2X_GHOST_NATIVE_VERIFY", "PS2X_GHOST_NATIVE_VERIFY_EVERY");
+        ps2_native_localized::install(runtime, ghost_native::kFunctions, std::size(ghost_native::kFunctions), options,
+                                      "ghost_native");
+#else
+        (void)runtime;
+        std::cout << "[ghost_native] ghost_native_collision.inc not generated (tools/localize_guest_functions.py); "
+                     "the generated collision code runs"
+                  << std::endl;
+#endif
+    }
+
     void applyGhostOverrides(PS2Runtime &runtime)
     {
         matchGameTimingToHost(runtime);
         applyFrameRate(runtime);
+        applyNativeCollision(runtime);
 
         size_t bound = 0;
         for (const AddressOverride &entry : kOverrides)

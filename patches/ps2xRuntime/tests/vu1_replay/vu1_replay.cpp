@@ -145,9 +145,15 @@ int main(int argc, char **argv)
     if (const char *text = std::getenv("PS2X_REPLAY_MPG_BYTES"))
         mpgBytes = std::max<uint32_t>(8u, static_cast<uint32_t>(std::strtoul(text, nullptr, 10)) & ~7u);
     uint64_t simulatedMpgs = 0;
+    // PS2X_REPLAY_UNIT=0|1: replay only the calls of that unit (VU0 micro programs run on the game thread, VU1 ones
+    // on the VU1 thread). Code uploads are recorded per unit, so the other unit's calls can be skipped as a whole.
+    int unitFilter = -1;
+    if (const char *text = std::getenv("PS2X_REPLAY_UNIT"); text != nullptr && (text[0] == '0' || text[0] == '1'))
+        unitFilter = text[0] - '0';
 
     double seconds = 0.0;
     uint64_t totalCycles = 0;
+    size_t replayedCalls = 0;
     for (int pass = 0; pass < repeat; ++pass)
     {
         auto vu0 = std::make_unique<VU1Interpreter>(VU1Interpreter::Unit::VU0);
@@ -162,6 +168,8 @@ int main(int argc, char **argv)
         {
             const CallRecord &rec = records[index];
             const uint32_t u = rec.unit & 1u;
+            if (unitFilter >= 0 && static_cast<int>(u) != unitFilter)
+                continue;
             if (rec.hasCode)
             {
                 code[u] = rec.code;
@@ -189,6 +197,8 @@ int main(int argc, char **argv)
                 ++simulatedMpgs;
             }
             data[u] = rec.data;
+            if (pass == 0)
+                ++replayedCalls;
             VU1Interpreter &vu = u == 1u ? *vu1 : *vu0;
             vu.state() = rec.state;
             memory.gifStream.clear();
@@ -236,11 +246,11 @@ int main(int argc, char **argv)
     }
     std::fclose(out);
     profiler.stop();
-    std::printf("calls=%zu repeat=%d vu_cycles=%llu time=%.3f s (%.2f ns/cycle)\n", records.size() - first, repeat,
+    std::printf("calls=%zu repeat=%d vu_cycles=%llu time=%.3f s (%.2f ns/cycle)\n", replayedCalls, repeat,
                 static_cast<unsigned long long>(totalCycles), seconds,
                 totalCycles ? seconds * 1e9 / (static_cast<double>(totalCycles) * repeat) : 0.0);
     std::printf("us/call=%.3f simulated_mpgs=%llu\n",
-                records.size() > first ? seconds * 1e6 / (static_cast<double>(records.size() - first) * repeat) : 0.0,
+                replayedCalls ? seconds * 1e6 / (static_cast<double>(replayedCalls) * repeat) : 0.0,
                 static_cast<unsigned long long>(simulatedMpgs));
 #ifdef VU1_COUNT
     std::printf("cycles=%llu pairs=%llu xgkick_cycles=%llu commit_cycles=%llu\n",g_cntCycles, g_cntPairs, g_cntXg, g_cntCommitWork);

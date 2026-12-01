@@ -1,0 +1,39 @@
+# Funcoes geradas que viram copias "localizadas" (registradores do guest em locais C++), lidas por
+# ../tools/localize_guest_functions.py e instaladas por src/lib/ghost_overrides.cpp. Ver docs/native-collision.md.
+# A saida (.inc) e' derivada do codigo do jogo: fica em src/runner (gerado, ignorado), nunca versionada.
+output ghost_native_collision.inc
+namespace ghost_native
+
+# Colisao: teste da esfera/segmento contra a arvore de esferas (recursivo) e contra os triangulos das folhas.
+function FUN_001bf590_0x1bf590
+function FUN_001bf940_0x1bf940
+
+# Fragmentos (blocos) registrados nas mesmas faixas: o escalonador os despacha quando um checkpoint dentro das
+# funcoes acima interrompe a execucao (preempcao). Raros, mas ficam nativos tambem.
+function entry_001bf64c_0x1bf64c
+function entry_001bf650_0x1bf650
+function entry_001bf6b8_0x1bf6b8
+function entry_001bf6d8_0x1bf6d8
+function entry_001bf6dc_0x1bf6dc
+function entry_001bf6ec_0x1bf6ec
+function entry_001bf74c_0x1bf74c
+function entry_001bf760_0x1bf760
+function entry_001bf774_0x1bf774
+function entry_001bf794_0x1bf794
+function entry_001bf798_0x1bf798
+function entry_001bfa68_0x1bfa68
+function entry_001bfb4c_0x1bfb4c
+function entry_001bfb64_0x1bfb64
+function entry_001bfc08_0x1bfc08
+function entry_001bfc0c_0x1bfc0c
+function entry_001bfd6c_0x1bfd6c
+function entry_001bfd70_0x1bfd70
+function entry_001bfdd0_0x1bfdd0
+function entry_001bfdd4_0x1bfdd4
+function entry_001bfddc_0x1bfddc
+function entry_001bfe1c_0x1bfe1c
+function entry_001bfe2c_0x1bfe2c
+function entry_001bfe94_0x1bfe94
+function entry_001bfea4_0x1bfea4
+function entry_001bff48_0x1bff48
+function entry_001bff4c_0x1bff4c
