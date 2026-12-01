@@ -41,7 +41,7 @@ Mesma janela para todas (7530-7620, recalculada em 30/11 a partir dos CSV):
 
 *Gráfico `fps-gameplay`: vsync/s na janela de gameplay para cada configuração; a linha tracejada é o alvo de 50 Hz.*
 
-> **Atualização de 30/11:** com a janela única e o limite de 60 no loop do host, a cena mede **29,2 vsync/s (~14,6 quadros/s)**; os números acima são de 05/11 e não se repetem hoje (seção 10).
+> **Atualização de 01/12:** com a thread do VU1 corrigida a cena mede **49,2 vsync/s (~24,6 de 25 quadros/s)**, seção 11. Os números acima são de 05/11 (a seção 10 mostra a base de 30/11).
 
 ## 2. Metodologia
 
@@ -192,6 +192,23 @@ Mesma cena 3D, `PS2X_GS=hw`, janela de vsync 7530-7640, pad script `perf_scene3d
 - **Janela única:** +16% sobre o executável de 05/11 sem limite (+21% na série com os apps abertos). A janela do host escondida deixou de disputar a GPU a cada troca de buffer.
 - **As medições antigas usavam `PS2X_TARGET_FPS=0`**, que não é o que o jogador usa: o launcher define 60 (`game.toml`). Sem limite, o loop do host rodava a milhares de voltas por segundo e custava desempenho do jogo. A partir de hoje a referência é 60.
 - CPU média é da corrida inteira, que inclui trechos à velocidade máxima.
+
+## 11. Medições de 01/12/2026 (thread do VU1 corrigida)
+
+Mesma cena, janela de vsync 7530-7640, limite de 60 no loop do host, Discord e Edge fechados, duas corridas por configuração. Causa e correção em [`threading-design.md`](threading-design.md) 10.7.5.
+
+| Configuração (vídeo a 50 Hz) | Corridas (vsync/s) | Quadros de jogo/s |
+|---|---|---:|
+| `PS2X_THREADS` desligado | 29,50 / 29,79 | ~14,8 |
+| **`PS2X_THREADS=vu` corrigido** | **49,16 / 49,17** | **~24,6** |
+
+| Folga, `vu` corrigido | Corridas (vsync/s) | Leitura |
+|---|---|---|
+| Vídeo a 60 Hz | 48,5 / 49,5 | o teto da cena nesta máquina é ~49; não há folga acima de 50 |
+| Vídeo a 120 Hz | não vale | o jogo ainda não tinha carregado a mesma carga na janela (contadores da VU1 ~3x menores) |
+
+- Imagem verificada pelo hash do fluxo GS, desligado contra `vu`: idêntico até o vsync 7620 (`35004f17...`, igual à referência de 05/11) e até o vsync 8400 (`9546272c...`).
+- Uma única cena medida. Os 30 quadros/s pedidos exigem ~60 vsync/s (cerca de 22 % mais rápido que hoje) **e** mudar o ritmo do jogo: vídeo a 60 Hz (o jogo anda 20 % mais rápido) ou um patch na taxa de quadros do próprio jogo.
 
 ## Como regenerar
 

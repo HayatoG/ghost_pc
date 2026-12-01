@@ -11,6 +11,11 @@ VU1 23 %, guest+VU0 17 %, runtime do EE 11,5 %, espera ociosa 10 %. Hoje ~23 vsy
 
 ---
 
+> **Atualização de 01/12/2026:** o item 1 da lista (seção 5) foi resolvido. A "espera de ~168 ms por vsync" era a cópia
+> do resto do pacote DMA a cada UNPACK; nenhuma das hipóteses de 1.3 era a causa. Com a correção, `PS2X_THREADS=vu` leva
+> a cena a ~49 vsync/s (`threading-design.md` 10.7.5). Os itens 2, 11, 4 e 5 seguem como ideias, agora sem urgência
+> para chegar à velocidade original. O item 3 foi feito em 05/11 e não deu ganho mensurável.
+
 ## 1. MTVU (VU1 em thread própria)
 
 ### 1.1 O que o PCSX2 faz (lido: `pcsx2/MTVU.cpp`)

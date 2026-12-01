@@ -39,7 +39,7 @@ Com gamepad virtual e capturas: acrescente `--pad-script ghost_pc\pad_scripts\sm
 - Passa por boot, menu de idioma, vídeo de abertura, título e cutscenes com legenda, e chega à primeira cena 3D de gameplay.
 - Na cena 3D, em 04/11, cenário, cores e personagem estavam parecidos com a referência do PCSX2; o texto e o retrato da caixa de diálogo **não apareciam** (causa não investigada).
 - **Sem som.** Memory card não testado.
-- **Lento na gameplay 3D:** 29,2 vsync/s contra os 50 do jogo (30/11), cerca de **15 quadros/s** onde o original faz 25.
+- **Gameplay 3D quase na velocidade original:** ~49 vsync/s contra os 50 do jogo (01/12), cerca de **24,6 quadros/s** onde o original faz 25, com o VU1 em thread própria. Medido numa única cena.
 
 ## Desempenho
 Relatório completo (metodologia, antes/depois, build, CPU/RAM/GPU, pendências): [`docs/relatorio-performance.md`](docs/relatorio-performance.md). Dados e fontes: `docs/perf/data.json`. Gráficos regenerados por `powershell -NoProfile -File tools\make_report.ps1`.
