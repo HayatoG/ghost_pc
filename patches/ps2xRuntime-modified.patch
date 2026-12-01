@@ -24904,11 +24904,88 @@ index 0ce4bb4..84c3d64 100644
 +        }
 +    }
 +}
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+index 3f03464..74b3365 100644
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -1,5 +1,6 @@
+ #include "runtime/ps2_pad.h"
+ #include "ps2_host_backend.h"
++#include "ps2_host_window.h"
+ #include <cstring>
+ 
+ namespace
+@@ -23,6 +24,17 @@ namespace
+     constexpr uint16_t PAD_L1 = 0x0400u;
+     constexpr uint16_t PAD_R2 = 0x0200u;
+     constexpr uint16_t PAD_L2 = 0x0100u;
++
++    // The keyboard belongs to whichever window shows the game (ps2_host_window.h).
++    bool isKeyDown(int key)
++    {
++        namespace host = ps2_host_window::key;
++        static_assert(host::Space == KEY_SPACE && host::Escape == KEY_ESCAPE && host::Enter == KEY_ENTER &&
++                      host::Tab == KEY_TAB && host::Up == KEY_UP && host::Down == KEY_DOWN && host::Left == KEY_LEFT &&
++                      host::Right == KEY_RIGHT && host::Keypad0 == KEY_KP_0 && host::Keypad1 == KEY_KP_1 &&
++                      host::LeftShift == KEY_LEFT_SHIFT && host::RightShift == KEY_RIGHT_SHIFT);
++        return IsKeyDown(key) || ps2_host_window::isBackendKeyDown(key);
++    }
+ }
+ 
+ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t size)
+@@ -89,33 +101,33 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+     }
+     else
+     {
+-        if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
++        if (isKeyDown(KEY_UP) || isKeyDown(KEY_W))
+             clearBit(PAD_UP);
+-        if (IsKeyDown(KEY_DOWN) || IsKeyDown(KEY_S))
++        if (isKeyDown(KEY_DOWN) || isKeyDown(KEY_S))
+             clearBit(PAD_DOWN);
+-        if (IsKeyDown(KEY_LEFT) || IsKeyDown(KEY_A))
++        if (isKeyDown(KEY_LEFT) || isKeyDown(KEY_A))
+             clearBit(PAD_LEFT);
+-        if (IsKeyDown(KEY_RIGHT) || IsKeyDown(KEY_D))
++        if (isKeyDown(KEY_RIGHT) || isKeyDown(KEY_D))
+             clearBit(PAD_RIGHT);
+-        if (IsKeyDown(KEY_X) || IsKeyDown(KEY_SPACE))
++        if (isKeyDown(KEY_X) || isKeyDown(KEY_SPACE))
+             clearBit(PAD_CROSS);
+-        if (IsKeyDown(KEY_C) || IsKeyDown(KEY_ESCAPE))
++        if (isKeyDown(KEY_C) || isKeyDown(KEY_ESCAPE))
+             clearBit(PAD_CIRCLE);
+-        if (IsKeyDown(KEY_Z) || IsKeyDown(KEY_KP_0))
++        if (isKeyDown(KEY_Z) || isKeyDown(KEY_KP_0))
+             clearBit(PAD_SQUARE);
+-        if (IsKeyDown(KEY_V) || IsKeyDown(KEY_KP_1))
++        if (isKeyDown(KEY_V) || isKeyDown(KEY_KP_1))
+             clearBit(PAD_TRIANGLE);
+-        if (IsKeyDown(KEY_Q))
++        if (isKeyDown(KEY_Q))
+             clearBit(PAD_L1);
+-        if (IsKeyDown(KEY_E))
++        if (isKeyDown(KEY_E))
+             clearBit(PAD_R1);
+-        if (IsKeyDown(KEY_LEFT_SHIFT))
++        if (isKeyDown(KEY_LEFT_SHIFT))
+             clearBit(PAD_L2);
+-        if (IsKeyDown(KEY_RIGHT_SHIFT))
++        if (isKeyDown(KEY_RIGHT_SHIFT))
+             clearBit(PAD_R2);
+-        if (IsKeyDown(KEY_ENTER))
++        if (isKeyDown(KEY_ENTER))
+             clearBit(PAD_START);
+-        if (IsKeyDown(KEY_TAB))
++        if (isKeyDown(KEY_TAB))
+             clearBit(PAD_SELECT);
+     }
+ 
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 609270c..d7c47d0 100644
+index 609270c..43a7ba9 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -1,2472 +1,2928 @@
+@@ -1,2472 +1,2942 @@
 -#include "ps2_runtime.h"
 -#include "ps2_log.h"
 -#include "ps2_stubs.h"
@@ -27396,6 +27473,7 @@ index 609270c..d7c47d0 100644
 +#include "Kernel/Stubs/Pad.h"
 +#include "Kernel/Stubs/MPEG.h"
 +#include "ps2_host_backend.h"
++#include "ps2_host_window.h"
 +#include "ps2_iop_host.h"
 +#include "ps2_frame_stats.h"
 +#include "ps2_postfx_crt.h"
@@ -30100,6 +30178,8 @@ index 609270c..d7c47d0 100644
 +    const ps2_thread_stats::Snapshot threadStatsStart = ps2_thread_stats::snapshot(0u);
 +    ps2_thread_stats::Snapshot threadStatsPrevious = threadStatsStart;
 +    auto threadStatsLastPrint = std::chrono::steady_clock::now();
++    const bool keepHostWindow = ps2_host_window::keepHostWindow();
++    bool hostWindowHidden = false;
 +    while (!isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
 +    {
 +        PS2_IF_AGRESSIVE_LOGS({
@@ -30137,6 +30217,17 @@ index 609270c..d7c47d0 100644
 +        uint32_t presentWidth = FB_WIDTH;
 +        uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
 +        UploadFrame(frameTex, this, presentWidth, presentHeight);
++
++        // One window only: the host window is hidden while the GS backend presents on its own one.
++        const bool hideHostWindow = !keepHostWindow && ps2_host_window::backendOwnsOutput();
++        if (hideHostWindow != hostWindowHidden)
++        {
++            if (hideHostWindow)
++                SetWindowState(FLAG_WINDOW_HIDDEN);
++            else
++                ClearWindowState(FLAG_WINDOW_HIDDEN);
++            hostWindowHidden = hideHostWindow;
++        }
 +
 +        BeginDrawing();
 +        ClearBackground(BLACK);
@@ -30275,7 +30366,7 @@ index 609270c..d7c47d0 100644
 +            }
 +        }
 +
-+        if (WindowShouldClose())
++        if (WindowShouldClose() || ps2_host_window::closeRequested())
 +        {
 +            RUNTIME_LOG("[run] window close requested, breaking out of loop");
 +            requestStop();

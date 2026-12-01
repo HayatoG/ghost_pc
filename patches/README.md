@@ -9,7 +9,7 @@ O PS2Recomp (GPL-3.0) fica em `third_party/` (fora do git). Nossas mudanças sã
 | Repositório | `https://github.com/ran-j/PS2Recomp` |
 | **Commit** | **`e5636981a1c9de368f6b71e819c3dc188dfedbf4`** (23/10/2026, "GIF: treat FLG=3 like IMAGE everywhere a GIFtag is parsed (#384)") |
 
-O patch só vale sobre esse commit (conferido em 30/11/2026: `git apply --check` passa na base e `git apply -R --check` passa na árvore de build). No `ccc1655f4fe015b1615eb1a5d63e15acf6d69561` (24/11/2026) ele **não aplica**: 29 dos 57 arquivos que alteramos também mudaram lá. Atualizar a base é uma tarefa própria.
+O patch só vale sobre esse commit (conferido em 30/11/2026: `git apply --check` passa na base e `git apply -R --check` passa na árvore de build). No `ccc1655f4fe015b1615eb1a5d63e15acf6d69561` (24/11/2026) ele **não aplica**: na conferência de 30/11, 29 dos 57 arquivos alterados na época também tinham mudado lá. Atualizar a base é uma tarefa própria.
 
 Para obter exatamente essa base, a partir da raiz do repositório genérico, numa máquina sem `third_party\PS2Recomp`:
 
@@ -22,7 +22,7 @@ git -C third_party\PS2Recomp checkout FETCH_HEAD
 
 ## O que há aqui
 
-`ps2xRuntime-modified.patch` altera 57 arquivos existentes (runtime, `ps2xRecomp`, `ps2xIOP`, CMake). Em `ps2xRuntime/` estão os arquivos novos:
+`ps2xRuntime-modified.patch` altera 58 arquivos existentes (runtime, `ps2xRecomp`, `ps2xIOP`, CMake). Em `ps2xRuntime/` estão os arquivos novos:
 
 | Arquivos novos (em `ps2xRuntime/`) | O que é |
 |---|---|
@@ -33,6 +33,7 @@ git -C third_party\PS2Recomp checkout FETCH_HEAD
 | `include/runtime/gs/gs_hw_backend.h`, `gs_rhi_hw.h`, `src/lib/gs/gs_hw_backend.cpp`, `gs_rhi_hw_d3d11.cpp`, `gs_hw_shaders.h` | **GS por hardware** D3D11 (`../docs/gs-hw-backend.md`) |
 | `include/runtime/gs/gs_gpu_backend.h`, `gs_rhi.h`, `src/lib/gs/gs_gpu_backend.cpp`, `gs_rhi_d3d11.cpp`, `gs_gpu_shaders.h` | Backend D3D11 anterior (ROV, `PS2X_GS=d3d11`, `../docs/gs-gpu-stage2.md`) |
 | `src/lib/vu/ps2_vu1_native.cpp`, `ps2_vu1_access.h`, `include/ps2_vu_thread.h` | Executor nativo do VU1 (`../docs/vu1-native.md`) e thread do VU1 experimental (`../docs/threading-design.md`) |
+| `include/ps2_host_window.h` | Janela única: quando o GS apresenta numa janela própria (`hw`), a janela do host fica escondida e o teclado e o fechar vêm da janela do jogo |
 | `include/ps2_postfx_crt.h`, `ps2_postfx_crt_shaders.h`, `src/lib/ps2_postfx_crt.cpp`, `shaders/gs_postfx_crt.hlsl` | Filtro CRT na apresentação (`../docs/postfx-crt.md`) |
 | `include/runtime/ps2_vfs_cache.h` | Cache dos arquivos do disco na RAM do host (`../docs/vfs-ram-cache.md`) |
 | `include/ps2_irq_stats.h`, `ps2_thread_stats.h`, `ps2_guest_clock.h`, `ps2_sampling_profiler.h`, `src/lib/ps2_sampling_profiler.cpp`, `src/lib/Kernel/Stubs/GameLog.h` | Contadores, relógio só do guest, profiler por amostragem, log do jogo |
@@ -72,6 +73,7 @@ git -C third_party\PS2Recomp checkout FETCH_HEAD
 | `PS2X_GS_HW_CPUFRAME` | `N`: a cada N apresentações o `hw` devolve também o quadro na CPU (`1` = sempre; necessário para capturas; lento) |
 | `PS2X_GS_HW_WORKERS`, `PS2X_GS_HW_VERBOSE` | Threads de trabalho do `hw` (`0` desliga); estatísticas |
 | `PS2X_GS_VSYNC`, `PS2X_GS_FILTER=linear`, `PS2X_GS_DEBUG`, `PS2X_GS_WINDOW=0` | Vsync, filtro de apresentação, camada de depuração D3D11, esconder a janela (`hw` e `d3d11`) |
+| `PS2X_HOST_WINDOW` | `1` mantém a janela do host visível ao lado da janela do jogo no `hw` (depuração). Padrão: só a janela do jogo |
 | `PS2X_GS_QUEUE_KB` | Capacidade da fila de comandos da thread do GS (KB) |
 | `PS2X_GS_BANDS`, `PS2X_GS_BAND_ROWS`, `PS2X_GS_BANDS_VERIFY` | Faixas do rasterizador de CPU; `VERIFY` `1` compara com a referência no Present, `2` a cada draw |
 | `PS2X_GS_GPU_*` | Depuração do backend `d3d11` (`DRAW`, `VERIFY`, `MAXBATCH`, `MASK`, `HAZARD_LOG`, `DOUBLE_Z`, `FMA`) |

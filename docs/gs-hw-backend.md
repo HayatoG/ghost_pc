@@ -88,9 +88,17 @@ continuam corretos porque todas as coordenadas do guest são de 1x e só o raste
 ### 2.4 Apresentação
 
 `Present` escolhe o buffer como a CPU no caso comum (circuito 1/2, `preferredSource`), carrega páginas `stale` dele e faz o
-blit do alvo **direto da GPU** para a janela (sem readback). O quadro devolvido ao host é um 64×64 preto (a janela do host fica
-viva) salvo com `PS2X_GS_HW_CPUFRAME=N`. Slot de passe final: `GfxDevice::SetPresentFilter` (HLSL com
+blit do alvo **direto da GPU** para a janela (sem readback). Sem alvo de GPU para o buffer exibido, o quadro composto na
+CPU é enviado para a mesma janela. O quadro devolvido ao host é um 64×64 preto (em linhas de 640 pixels, o layout que o host
+espera), salvo com `PS2X_GS_HW_CPUFRAME=N`. Slot de passe final: `GfxDevice::SetPresentFilter` (HLSL com
 `PresentFilterMain(PresentFilterIn)`), usado pelo filtro CRT (`shaders/gs_postfx_crt.hlsl`, `ps2_postfx::computeCrtParams`).
+
+**Janela única** (`ps2_host_window.h`, 30/11/2026): a janela D3D11 é a única visível. A janela do host (raylib) é escondida,
+o teclado da janela do jogo alimenta o pad (`ps2_pad.cpp`) e fechá-la encerra o jogo. `PS2X_HOST_WINDOW=1` mantém as duas.
+Antes disso a janela do host aparecia **magenta** (o quadro 64×64 empacotado falhava na cópia, que exige linhas de 640), só
+ela recebia o teclado e fechar a janela do jogo apenas a escondia. Se o caminho de GPU for desativado, a janela do host volta.
+Conferido com um teste manual: uma janela visível, X/Enter/seta chegando ao pad, saída com código 0 ao fechar. O backend
+`d3d11` (estágio anterior) não mudou.
 
 ## 3. Interface RHI para D3D12/Vulkan
 

@@ -208,6 +208,8 @@ private:
     uint32_t ClutSlotLocked();
     void LoadClutMirrorLocked(const GSTex0Reg &tex0, const GSTexClutReg &texclut);
     void BuildPresentFrameOnCpuLocked(const GSPresentationRequest &request, PresentationFrame &out);
+    // Shows a CPU-composed frame on the device window (no GPU render target behind the display).
+    void PresentCpuFrameLocked(const PresentationFrame &frame);
 
     Options m_options;
     mutable std::recursive_mutex m_mutex;

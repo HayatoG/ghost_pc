@@ -3,6 +3,7 @@
 // runtime with D3DCompile. Libraries: d3d11, dxgi, d3dcompiler.
 
 #include "runtime/gs/gs_rhi_hw.h"
+#include "ps2_host_window.h"
 
 #if defined(_WIN32)
 
@@ -103,6 +104,32 @@ float4 PSMain(VSOut i) : SV_Target { return float4(gSource.Sample(gSampler, i.uv
                 return false;
             }
             return true;
+        }
+
+        // Win32 virtual key -> ps2_host_window key code (0 = not part of the pad mapping).
+        int ToHostKey(WPARAM vk, LPARAM lParam)
+        {
+            namespace key = ps2_host_window::key;
+            if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9'))
+                return static_cast<int>(vk);
+            const bool extended = (lParam & (1 << 24)) != 0;
+            switch (vk)
+            {
+            case VK_SPACE: return key::Space;
+            case VK_ESCAPE: return key::Escape;
+            case VK_RETURN: return key::Enter;
+            case VK_TAB: return key::Tab;
+            case VK_NUMPAD0: return key::Keypad0;
+            case VK_NUMPAD1: return key::Keypad1;
+            case VK_LEFT: return key::Left;
+            case VK_RIGHT: return key::Right;
+            case VK_UP: return key::Up;
+            case VK_DOWN: return key::Down;
+            case VK_CONTROL: return extended ? key::RightControl : key::LeftControl;
+            case VK_SHIFT:
+                return MapVirtualKeyW((lParam >> 16) & 0xFF, MAPVK_VSC_TO_VK_EX) == VK_RSHIFT ? key::RightShift : key::LeftShift;
+            default: return 0;
+            }
         }
 
         class HwSurface final : public Surface
@@ -317,8 +344,18 @@ float4 PSMain(VSOut i) : SV_Target { return float4(gSource.Sample(gSampler, i.uv
         LRESULT CALLBACK D3D11GfxDevice::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         {
             auto *self = reinterpret_cast<D3D11GfxDevice *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+            const bool primary = self && self->m_config.primaryWindow;
             switch (msg)
             {
+            case WM_KEYDOWN:
+            case WM_KEYUP:
+                if (primary)
+                    ps2_host_window::setBackendKey(ToHostKey(wParam, lParam), msg == WM_KEYDOWN);
+                return 0;
+            case WM_KILLFOCUS:
+                if (primary)
+                    ps2_host_window::releaseBackendKeys();
+                return 0;
             case WM_SIZE:
                 if (self)
                     self->m_resizePending = true;
@@ -326,6 +363,8 @@ float4 PSMain(VSOut i) : SV_Target { return float4(gSource.Sample(gSampler, i.uv
             case WM_CLOSE:
                 if (self)
                     self->m_windowClosed = true;
+                if (primary)
+                    ps2_host_window::requestClose(); // closing the game window quits the game
                 ShowWindow(hwnd, SW_HIDE);
                 return 0;
             default:
@@ -360,7 +399,11 @@ float4 PSMain(VSOut i) : SV_Target { return float4(gSource.Sample(gSampler, i.uv
             }
             SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
             if (config.showWindow)
-                ShowWindow(m_hwnd, SW_SHOWNOACTIVATE);
+            {
+                ShowWindow(m_hwnd, config.primaryWindow ? SW_SHOW : SW_SHOWNOACTIVATE);
+                if (config.primaryWindow)
+                    SetForegroundWindow(m_hwnd);
+            }
             return true;
         }
 

@@ -2,6 +2,7 @@
 
 #include "runtime/gs/ps2_gs_common.h"
 #include "runtime/gs/ps2_gs_memory.h"
+#include "ps2_host_window.h"
 #include "gs_hw_shaders.h"
 #if defined(PS2X_HW_POSTFX)
 #include "ps2_postfx_crt.h"
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <functional>
@@ -28,6 +30,10 @@
 namespace
 {
     constexpr uint32_t kVramBytes = 4u * 1024u * 1024u;
+    // Layout of a PresentationFrame handed to the host: rows of kHostFrameWidth RGBA8 pixels.
+    constexpr uint32_t kHostFrameWidth = 640u;
+    constexpr uint32_t kHostFrameHeight = 512u;
+    constexpr uint32_t kPlaceholderSize = 64u; // GPU-only presents hand the host a small black frame
     constexpr uint32_t kSurfaceRows = 1024u;      // 1x rows allocated per render target
     constexpr uint32_t kClutSlots = 4096u;        // 512 x u16 each
     constexpr uint32_t kClutSlotWords = 256u;
@@ -37,6 +43,29 @@ namespace
     // Draw flags (F_* in gs_hw_shaders.h)
     constexpr uint32_t F_TME = 0x001u, F_STQ = 0x002u, F_UVROUND = 0x004u, F_UVTRUNC = 0x008u, F_LINEAR = 0x010u,
                        F_FGE = 0x020u, F_SRCSURF = 0x040u, F_BLEND = 0x080u, F_FBA = 0x100u, F_DSTMASK = 0x400u;
+
+    // Constants of the CRT presentation filter for a source rectangle inside a texture; empty = no filter.
+    gs_rhi::GfxDevice::FilterConstantsFn PresentFilter([[maybe_unused]] uint32_t srcWidth, [[maybe_unused]] uint32_t srcHeight,
+                                                       [[maybe_unused]] uint32_t texWidth, [[maybe_unused]] uint32_t texHeight)
+    {
+#if defined(PS2X_HW_POSTFX)
+        static const ps2_postfx::CrtConfig crt = ps2_postfx::crtConfigFromEnv();
+        static const auto start = std::chrono::steady_clock::now();
+        if (crt.enabled)
+        {
+            const float seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+            return [=](uint32_t outWidth, uint32_t outHeight, std::vector<uint8_t> &out)
+            {
+                const ps2_postfx::CrtShaderParams p = ps2_postfx::computeCrtParams(
+                    crt, static_cast<float>(srcWidth), static_cast<float>(srcHeight), static_cast<float>(texWidth),
+                    static_cast<float>(texHeight), static_cast<float>(outWidth), static_cast<float>(outHeight), seconds);
+                out.resize(sizeof(p));
+                std::memcpy(out.data(), &p, sizeof(p));
+            };
+        }
+#endif
+        return {};
+    }
 
     // Pipeline key: blend enable 1 | src 3 | dst 3 | op 2 | mask 4 | depth test 1 | cmp 2 | depth write 1 | has depth 1 | has color 1
     uint32_t PipelineKey(const gs_rhi::BlendDesc &b, const gs_rhi::DepthDesc &d, bool hasDepth, bool hasColor)
@@ -629,6 +658,8 @@ GSHwBackend::GSHwBackend(Options options) : m_options(options)
 GSHwBackend::~GSHwBackend()
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    if (m_device)
+        ps2_host_window::setBackendOwnsOutput(false);
     std::cout << "[gs-hw] summary " << StatsLine() << std::endl;
     m_vertices.clear();
 }
@@ -717,6 +748,7 @@ void GSHwBackend::DisableGpuLocked(const std::string &reason)
     if (!m_gpuDisabled)
         std::cerr << "[gs-hw] GPU path disabled: " << reason << " (everything stays on the CPU rasterizer)" << std::endl;
     m_gpuDisabled = true;
+    ps2_host_window::setBackendOwnsOutput(false); // the host window shows the CPU frames again
 }
 
 bool GSHwBackend::EnsureDeviceLocked()
@@ -727,6 +759,7 @@ bool GSHwBackend::EnsureDeviceLocked()
     gs_rhi::GfxDeviceConfig cfg{};
     cfg.headless = m_options.headless;
     cfg.showWindow = m_options.showWindow;
+    cfg.primaryWindow = !m_options.headless && m_options.showWindow;
     cfg.vsync = m_options.vsync;
     cfg.debugLayer = m_options.debugLayer;
     cfg.linearPresent = m_options.linearPresent;
@@ -772,6 +805,7 @@ bool GSHwBackend::EnsureDeviceLocked()
 #endif
     std::cout << "[gs-hw] api=" << info.api << " adapter=\"" << info.description << "\" feature_level=" << info.featureLevel
               << " scale=" << m_options.scale << " headless=" << (m_options.headless ? 1 : 0) << std::endl;
+    ps2_host_window::setBackendOwnsOutput(cfg.primaryWindow);
     return true;
 }
 
@@ -2335,6 +2369,20 @@ void GSHwBackend::BuildPresentFrameOnCpuLocked(const GSPresentationRequest &requ
     out = m_presenter.Present(request);
 }
 
+void GSHwBackend::PresentCpuFrameLocked(const PresentationFrame &frame)
+{
+    if (!frame || frame.pixels.size() < static_cast<size_t>(kHostFrameWidth) * kHostFrameHeight * 4u)
+        return;
+    if (!m_presentSurface)
+        m_presentSurface = m_device->CreateSurface(
+            {kHostFrameWidth, kHostFrameHeight, gs_rhi::SurfaceFormat::RGBA8, gs_rhi::SurfaceSampled});
+    if (!m_presentSurface || !m_device->UploadSurface(*m_presentSurface, {0, 0, kHostFrameWidth, kHostFrameHeight},
+                                                      frame.pixels.data(), kHostFrameWidth * 4u))
+        return;
+    const uint32_t w = std::min(frame.width, kHostFrameWidth), h = std::min(frame.height, kHostFrameHeight);
+    m_device->PresentSurface(*m_presentSurface, {0, 0, w, h}, PresentFilter(w, h, kHostFrameWidth, kHostFrameHeight));
+}
+
 PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
@@ -2367,7 +2415,8 @@ PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
     Surface *s = (crt1 || crt2) ? FindSurfaceLocked(GSInternal::framePageBaseToBlock(src.fbp), std::max<uint32_t>(src.fbw, 1u), src.psm, false)
                                 : nullptr;
     const bool wantCpu = m_options.cpuFrameEvery != 0u && (m_presents % m_options.cpuFrameEvery) == 0u;
-    if (s && !m_options.headless)
+    const bool hasWindow = !m_options.headless;
+    if (s && hasWindow)
     {
         const uint32_t sc = m_options.scale;
         const uint32_t w = std::min(dw ? dw : 640u, s->width), h = std::min(dh ? dh : 512u, s->usedRows ? s->usedRows : s->height);
@@ -2376,38 +2425,26 @@ PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
         AddPages(pages, src.psm, s->base, s->bw, 0, 0, static_cast<int>(w) - 1, static_cast<int>(h) - 1);
         MakeCurrentLocked(*s, pages);
         EndPassLocked();
-        gs_rhi::GfxDevice::FilterConstantsFn fc;
-#if defined(PS2X_HW_POSTFX)
-        static const ps2_postfx::CrtConfig crt = ps2_postfx::crtConfigFromEnv();
-        static const Clock::time_point t0 = Clock::now();
-        if (crt.enabled)
-        {
-            const gs_rhi::SurfaceDesc &d = s->tex->Desc();
-            const float tsec = std::chrono::duration<float>(Clock::now() - t0).count();
-            fc = [&, tsec](uint32_t ow, uint32_t oh, std::vector<uint8_t> &out)
-            {
-                const ps2_postfx::CrtShaderParams p = ps2_postfx::computeCrtParams(
-                    crt, static_cast<float>(w * sc), static_cast<float>(h * sc), static_cast<float>(d.width), static_cast<float>(d.height),
-                    static_cast<float>(ow), static_cast<float>(oh), tsec);
-                out.resize(sizeof(p));
-                std::memcpy(out.data(), &p, sizeof(p));
-            };
-        }
-#endif
-        m_device->PresentSurface(*s->tex, {0, 0, w * sc, h * sc}, fc);
-        m_device->PumpEvents();
+        const gs_rhi::SurfaceDesc &d = s->tex->Desc();
+        m_device->PresentSurface(*s->tex, {0, 0, w * sc, h * sc}, PresentFilter(w * sc, h * sc, d.width, d.height));
     }
     if (wantCpu || !s || m_options.headless)
+    {
         BuildPresentFrameOnCpuLocked(request, frame);
+        if (!s && hasWindow)
+            PresentCpuFrameLocked(frame);
+    }
     else
     {
-        // GPU-only frame: keep the host window alive with a small black frame.
-        frame.width = 64;
-        frame.height = 64;
-        frame.pixels.assign(64u * 64u * 4u, 0u);
+        // GPU-only frame: the host gets a small black frame (its window is normally hidden).
+        frame.width = kPlaceholderSize;
+        frame.height = kPlaceholderSize;
+        frame.pixels.assign(static_cast<size_t>(kHostFrameWidth) * kPlaceholderSize * 4u, 0u);
         frame.displayFbp = src.fbp;
         frame.sourceFbp = src.fbp;
     }
+    if (hasWindow)
+        m_device->PumpEvents(); // every present: this window takes the keyboard and the close request
     if (m_options.verbose && (m_presents % 300u) == 0u)
         std::cout << "[gs-hw] " << StatsLine() << std::endl;
     return frame;
