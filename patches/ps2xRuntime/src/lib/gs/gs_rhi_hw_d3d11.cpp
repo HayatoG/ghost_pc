@@ -2,6 +2,7 @@
 // Optional Win32 window + flip-model swapchain (headless mode has neither). HLSL compiled at
 // runtime with D3DCompile. Libraries: d3d11, dxgi, d3dcompiler.
 
+#include "ps2_overlay.h"
 #include "runtime/gs/gs_rhi_hw.h"
 #include "ps2_host_window.h"
 
@@ -21,6 +22,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
@@ -41,6 +43,33 @@ namespace gs_rhi
         constexpr wchar_t kWindowClass[] = L"PS2X_GS_HW_D3D11";
         constexpr uint32_t kVertexRingBytes = 16u << 20;
         constexpr uint32_t kConstantRingBytes = 4u << 20;
+
+        // PS2X_OVERLAY: one line of 5x7 text (glyph bits from ps2_overlay.h) on a translucent box, top-left.
+        constexpr const char *kOverlayHlsl = R"(
+cbuffer OverlayCB : register(b0) { float4 gBox; uint4 gGlyph[16]; };
+float4 VSMain(uint id : SV_VertexID) : SV_Position
+{
+    float2 uv = float2((id << 1) & 2, id & 2);
+    return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
+}
+float4 PSMain(float4 pos : SV_Position) : SV_Target
+{
+    float2 p = (pos.xy - gBox.xy) / gBox.z - 2.0;
+    int cell = (int)floor(p.x / 6.0);
+    int col = (int)floor(p.x) - cell * 6;
+    int row = (int)floor(p.y);
+    float4 bg = float4(0.0, 0.0, 0.0, 0.55);
+    if (p.x < 0.0 || cell >= (int)gBox.w || row < 0 || row >= 7 || col >= 5)
+        return bg;
+    uint idx = (uint)cell * 2u + (row >= 4 ? 1u : 0u);
+    uint4 q = gGlyph[idx >> 2];
+    uint sel = idx & 3u;
+    uint w = sel == 0u ? q.x : (sel == 1u ? q.y : (sel == 2u ? q.z : q.w));
+    uint bits = (w >> (8u * (uint)(row & 3))) & 0xFFu;
+    bool on = ((bits >> (uint)(4 - col)) & 1u) != 0u;
+    return on ? float4(0.55, 1.0, 0.55, 1.0) : bg;
+}
+)";
 
         constexpr char kBlitHlsl[] = R"(
 Texture2D gSource : register(t0);
@@ -325,6 +354,10 @@ float4 PSMain(VSOut i) : SV_Target { return float4(gSource.Sample(gSampler, i.uv
             ComPtr<ID3D11VertexShader> m_blitVs;
             ComPtr<ID3D11PixelShader> m_blitPs;
             ComPtr<ID3D11PixelShader> m_filterPs;
+            ComPtr<ID3D11VertexShader> m_overlayVs;
+            ComPtr<ID3D11PixelShader> m_overlayPs;
+            ComPtr<ID3D11BlendState> m_overlayBlend;
+            void DrawOverlay();
             std::vector<uint8_t> m_filterConstants;
             ComPtr<ID3D11Query> m_idleQuery;
 
@@ -530,6 +563,29 @@ float4 PSMain(VSOut i) : SV_Target { return float4(gSource.Sample(gSampler, i.uv
             {
                 error = "fixed D3D11 objects could not be created";
                 return false;
+            }
+            if (ps2_overlay::enabled())
+            {
+                ComPtr<ID3DBlob> ovs, ops;
+                std::string overlayError;
+                D3D11_BLEND_DESC bd{};
+                bd.RenderTarget[0].BlendEnable = TRUE;
+                bd.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+                bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+                bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+                bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+                bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+                bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+                bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+                if (!Compile(kOverlayHlsl, "gs_hw_overlay", "VSMain", "vs_5_0", {}, ovs, overlayError) ||
+                    !Compile(kOverlayHlsl, "gs_hw_overlay", "PSMain", "ps_5_0", {}, ops, overlayError) ||
+                    FAILED(m_device->CreateVertexShader(ovs->GetBufferPointer(), ovs->GetBufferSize(), nullptr, m_overlayVs.GetAddressOf())) ||
+                    FAILED(m_device->CreatePixelShader(ops->GetBufferPointer(), ops->GetBufferSize(), nullptr, m_overlayPs.GetAddressOf())) ||
+                    FAILED(m_device->CreateBlendState(&bd, m_overlayBlend.GetAddressOf())))
+                {
+                    std::fprintf(stderr, "[gs-hw] overlay disabled: %s\n", overlayError.c_str());
+                    m_overlayPs.Reset();
+                }
             }
             ComPtr<ID3DBlob> vsb, psb;
             if (!Compile(kBlitHlsl, "gs_hw_blit", "VSMain", "vs_5_0", {}, vsb, error) ||
@@ -1182,11 +1238,51 @@ float4 PSMain(VSOut i) : SV_Target { return float4(gSource.Sample(gSampler, i.uv
             m_context->PSSetShaderResources(0, 1, &nullSrv);
             m_psSrv[0] = nullptr;
             m_cbValid = false; // the present filter may have replaced PS constant slot 0
+            DrawOverlay();
             m_context->OMSetRenderTargets(0, nullptr, nullptr);
             m_boundProgram = nullptr;
             m_pipeline = nullptr;
             const HRESULT hr = m_swapchain->Present(m_config.vsync ? 1 : 0, m_config.vsync ? 0 : DXGI_PRESENT_DO_NOT_WAIT);
             return SUCCEEDED(hr) || hr == DXGI_ERROR_WAS_STILL_DRAWING;
+        }
+
+        // Called by PresentSurface with the backbuffer bound, after the frame was drawn.
+        void D3D11GfxDevice::DrawOverlay()
+        {
+            if (!m_overlayPs)
+                return;
+            const std::string text = ps2_overlay::text();
+            if (text.empty())
+                return;
+            struct
+            {
+                float box[4];
+                uint32_t glyphs[2 * ps2_overlay::kMaxChars];
+            } cbData{};
+            const uint32_t count = ps2_overlay::packGlyphs(text, cbData.glyphs);
+            const float scale = std::max(2.0f, std::floor(static_cast<float>(m_backbufferHeight) / 360.0f));
+            const float margin = 8.0f;
+            cbData.box[0] = margin;
+            cbData.box[1] = margin;
+            cbData.box[2] = scale;
+            cbData.box[3] = static_cast<float>(count);
+            const float boxW = (static_cast<float>(count) * 6.0f + 3.0f) * scale;
+            const float boxH = 11.0f * scale;
+            D3D11_VIEWPORT vp{margin, margin, boxW, boxH, 0.0f, 1.0f};
+            m_context->RSSetViewports(1, &vp);
+            ID3D11Buffer *cb = nullptr;
+            UINT first = 0, num = 0;
+            WriteConstants(&cbData, sizeof(cbData), &cb, first, num);
+            if (m_context1)
+                m_context1->PSSetConstantBuffers1(0, 1, &cb, &first, &num);
+            else
+                m_context->PSSetConstantBuffers(0, 1, &cb);
+            m_context->VSSetShader(m_overlayVs.Get(), nullptr, 0);
+            m_context->PSSetShader(m_overlayPs.Get(), nullptr, 0);
+            m_context->OMSetBlendState(m_overlayBlend.Get(), nullptr, 0xFFFFFFFFu);
+            m_context->Draw(3, 0);
+            m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+            m_cbValid = false;
         }
 
         bool D3D11GfxDevice::PumpEvents()

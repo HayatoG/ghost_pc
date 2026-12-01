@@ -81,7 +81,7 @@ grava o pedido é a inicialização (com `2`). `ghost_overrides.cpp` envolve a e
 - sempre: conta um quadro do jogo (`ps2_frame_flips::onGameFrame`), que vira a coluna `game_fps` do CSV de
   `PS2X_FPS_LOG` e o `game_fps` do resumo `[perf]`. O jogo não troca o `DISPFB` (fica em `0x9400`: desenha
   num buffer e copia para a tela), então a heurística genérica por `DISPFB` daria 0;
-- com `PS2X_GHOST_FPS=60` (e `PS2X_VIDEO_HZ=60`): troca o `2` por `1` antes de cada espera. O fator de tempo
+- com `PS2X_GAME_FPS=60` (e `PS2X_VIDEO_HZ=60`): troca o `2` por `1` antes de cada espera. O fator de tempo
   passa a ser 1 vsync / 60 sozinho.
 
 Medido na rota longa (`pad_scripts/gameplay_30fps.txt`, depois de 45 s de jogo):

@@ -156,7 +156,8 @@ Diferença visível restante: o **brilho do holofote** (cadeia de glow 0x172 →
 realimentam: o mesmo alvo é textura e destino com deslocamento de meio texel e blend aditivo). A CPU de referência lê, dentro do
 mesmo sprite, texels que ela própria acabou de escrever (efeito do cache de página de textura do `GSCpuBackend`); o hardware lê a
 cópia de feedback do início da primitiva, então o glow sai mais fraco. Não é óbvio qual dos dois é o comportamento do GS real
-(o GS também tem cache de textura); fica como pendência. O resto (cena, personagem, HUD) bate com ±1–3 nos canais.
+(o GS também tem cache de textura). **Resolvido em 01/12/2026:** o PCSX2 usa `autoFlush` neste jogo para corrigir justamente a
+intensidade do bloom, ou seja, a semântica da CPU é a certa (`docs/visual-glitches.md`). O resto (cena, personagem, HUD) bate com ±1–3 nos canais.
 
 Tempo do GS no replay (`hwbench`, inclui esperar a GPU no fim) contra o rasterizador de CPU atual (`bench new`), mesma gravação:
 | Gravação | CPU (`GSCpuBackend`) | HW x1 | HW x4 |

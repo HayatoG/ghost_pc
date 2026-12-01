@@ -1,5 +1,6 @@
 #include "runtime/gs/gs_hw_backend.h"
 
+#include "runtime/gs/gs_sprite_uv.h"
 #include "runtime/gs/ps2_gs_common.h"
 #include "runtime/gs/ps2_gs_memory.h"
 #include "ps2_host_window.h"
@@ -1508,23 +1509,6 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
         const GSVertex &b = batch.vertices[1];
         int x0 = static_cast<int>(std::ceil(a.x)) - ofx, y0 = static_cast<int>(std::ceil(a.y)) - ofy;
         int x1 = static_cast<int>(std::ceil(b.x)) - ofx, y1 = static_cast<int>(std::ceil(b.y)) - ofy;
-        float u0f = 0, v0f = 0, u1f = 0, v1f = 0;
-        if (st.prim.tme)
-        {
-            if (st.prim.fst)
-            {
-                u0f = static_cast<float>(a.u >> 4); v0f = static_cast<float>(a.v >> 4);
-                u1f = static_cast<float>(b.u >> 4); v1f = static_cast<float>(b.v >> 4);
-            }
-            else
-            {
-                const float q0 = std::fabs(a.q) > 1.0e-8f ? std::fabs(a.q) : 1.0f;
-                const float q1 = std::fabs(b.q) > 1.0e-8f ? std::fabs(b.q) : 1.0f;
-                u0f = (a.s / q0) * texW; v0f = (a.t / q0) * texH;
-                u1f = (b.s / q1) * texW; v1f = (b.t / q1) * texH;
-            }
-        }
-        // Same corner order as GSCpuBackend::DrawSprite (swap keeps the UV of each corner).
         if (x0 > x1) { std::swap(x0, x1); }
         if (y0 > y1) { std::swap(y0, y1); }
         const int spanX = std::max(1, x1 - x0), spanY = std::max(1, y1 - y0);
@@ -1542,6 +1526,18 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
         const float fog = static_cast<float>(b.fog);
         const float X0 = static_cast<float>(x0), Y0 = static_cast<float>(y0);
         const float X1 = static_cast<float>(x0 + spanX), Y1 = static_cast<float>(y0 + spanY);
+        // The quad edges sit on integer pixel boundaries and D3D interpolates at pixel centres (X + 0.5),
+        // while the GS evaluates the sprite UV at the integer pixel coordinate (gs_sprite_uv.h): give each
+        // corner the GS value half a pixel earlier so the centre of pixel X gets t(X).
+        float u0f = 0, v0f = 0, u1f = 0, v1f = 0;
+        if (st.prim.tme)
+        {
+            const GSSpriteTexMap map = gsSpriteTexMap(batch, texW, texH);
+            u0f = map.u.t0 + map.u.dt * (X0 - 0.5f);
+            u1f = map.u.t0 + map.u.dt * (X1 - 0.5f);
+            v0f = map.v.t0 + map.v.dt * (Y0 - 0.5f);
+            v1f = map.v.t0 + map.v.dt * (Y1 - 0.5f);
+        }
         auto corner = [&](HwVertex &o, float x, float y, float s, float t)
         {
             o.x = x; o.y = y; o.z = z; o.rgba = rgba; o.s = s; o.t = t; o.q = 1.0f; o.fog = fog;

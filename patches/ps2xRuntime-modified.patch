@@ -7163,10 +7163,10 @@ index cf3ef07..9386856 100644
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-index b3cbd8f..6d52436 100644
+index b3cbd8f..568a616 100644
 --- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-@@ -1,1980 +1,3769 @@
+@@ -1,1980 +1,3749 @@
 -#include "runtime/gs/gs_cpu_backend.h"
 -#include "runtime/gs/ps2_gs_common.h"
 -#include "runtime/gs/ps2_gs_psmct16.h"
@@ -9149,6 +9149,7 @@ index b3cbd8f..6d52436 100644
 -}
 +#include "runtime/gs/gs_cpu_backend.h"
 +#include "runtime/gs/gs_feature_stats.h"
++#include "runtime/gs/gs_sprite_uv.h"
 +#include "runtime/gs/ps2_gs_common.h"
 +#include "runtime/gs/ps2_gs_psmct16.h"
 +#include "runtime/gs/ps2_gs_psmct32.h"
@@ -11713,30 +11714,11 @@ index b3cbd8f..6d52436 100644
 +    const bool fst = state.prim.fst;
 +    const bool linear = textureSetup.linearFilter;
 +
-+    float u0f, v0f, u1f, v1f;
-+    if (fst)
-+    {
-+        u0f = static_cast<float>(v0.u >> 4);
-+        v0f = static_cast<float>(v0.v >> 4);
-+        u1f = static_cast<float>(v1.u >> 4);
-+        v1f = static_cast<float>(v1.v >> 4);
-+    }
-+    else
-+    {
-+        const float q0 = fabsQ(v0.q);
-+        const float q1 = fabsQ(v1.q);
-+        u0f = (v0.s / q0) * static_cast<float>(texW);
-+        v0f = (v0.t / q0) * static_cast<float>(texH);
-+        u1f = (v1.s / q1) * static_cast<float>(texW);
-+        v1f = (v1.t / q1) * static_cast<float>(texH);
-+    }
-+
-+    float spriteW = static_cast<float>(spanX);
-+    float spriteH = static_cast<float>(spanY);
-+    if (spriteW < 1.0f)
-+        spriteW = 1.0f;
-+    if (spriteH < 1.0f)
-+        spriteH = 1.0f;
++    (void)unclippedX0;
++    (void)unclippedY0;
++    (void)spanX;
++    (void)spanY;
++    const GSSpriteTexMap map = gsSpriteTexMap(batch, texW, texH);
 +
 +    // PSMCT32/24 textures: the swizzle is separable too, so the texel address
 +    // is base + row term + column term (same result as readTexelInline).
@@ -11761,8 +11743,7 @@ index b3cbd8f..6d52436 100644
 +    SpriteAxis *const cols = m_spriteColumns.data();
 +    for (int x = drawX0; x <= drawX1; ++x)
 +    {
-+        const float tx = (static_cast<float>(x - unclippedX0) + 0.5f) / spriteW;
-+        const float texUf = u0f + (u1f - u0f) * tx;
++        const float texUf = map.u.At(x);
 +        SpriteAxis &c = cols[x - drawX0];
 +        spriteAxis(texUf, fst, linear, texW, textureSetup.wrapU, textureSetup.minU, textureSetup.maxU, c.i0, c.i1, c.f);
 +        if constexpr (kSeparableTex)
@@ -11779,8 +11760,7 @@ index b3cbd8f..6d52436 100644
 +    {
 +        const uint32_t fbRow = pixelSetup.FbRow(y);
 +        const uint32_t zRow = pixelSetup.ZRow(y);
-+        const float ty = (static_cast<float>(y - unclippedY0) + 0.5f) / spriteH;
-+        const float texVf = v0f + (v1f - v0f) * ty;
++        const float texVf = map.v.At(y);
 +        SpriteAxis row;
 +        spriteAxis(texVf, fst, linear, texH, textureSetup.wrapV, textureSetup.minV, textureSetup.maxV, row.i0, row.i1, row.f);
 +        if constexpr (kSeparableTex)
@@ -12917,7 +12897,7 @@ index b3cbd8f..6d52436 100644
 +    return result;
 +}
 diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-index 28d3a32..bd5ba7a 100644
+index 28d3a32..786109b 100644
 --- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 @@ -1,7 +1,14 @@
@@ -13468,7 +13448,7 @@ index 28d3a32..bd5ba7a 100644
      std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
      if (m_backend)
          m_backend->WriteVram(psm, base, bw, x, y, value);
-@@ -1702,8 +1933,112 @@ GSPrimitiveBatch GS::buildDrawBatch(int vertexCount) const
+@@ -1702,8 +1933,114 @@ GSPrimitiveBatch GS::buildDrawBatch(int vertexCount) const
      return batch;
  }
  
@@ -13503,11 +13483,13 @@ index 28d3a32..bd5ba7a 100644
 +        ++written;
 +        const GSDrawState &state = batch.state;
 +        const GSContext &ctx = state.context;
-+        std::fprintf(file, "D vs=%llu prim=%d tme=%d abe=%d iip=%d fst=%d fge=%d ctxt=%d fbp=%x fbw=%u fpsm=%x fbmsk=%x zbp=%x test=%llx alpha=%llx tbp=%x tpsm=%x tw=%u th=%u tfx=%u ofx=%d ofy=%d",
++        std::fprintf(file, "D vs=%llu prim=%d tme=%d abe=%d iip=%d fst=%d fge=%d ctxt=%d fbp=%x fbw=%u fpsm=%x fbmsk=%x zbp=%x test=%llx alpha=%llx tbp=%x tpsm=%x tw=%u th=%u tfx=%u ofx=%d ofy=%d tbw=%u tcc=%u cbp=%x cpsm=%x csm=%u csa=%u tex1=%llx clamp=%llx",
 +                     static_cast<unsigned long long>(vsync), static_cast<int>(state.prim.type), state.prim.tme, state.prim.abe, state.prim.iip,
 +                     state.prim.fst, state.prim.fge, state.prim.ctxt, ctx.frame.fbp, ctx.frame.fbw, ctx.frame.psm, ctx.frame.fbmsk, ctx.zbuf.zbp,
 +                     static_cast<unsigned long long>(ctx.test), static_cast<unsigned long long>(ctx.alpha), ctx.tex0.tbp0, ctx.tex0.psm, ctx.tex0.tw,
-+                     ctx.tex0.th, ctx.tex0.tfx, static_cast<int>(ctx.xyoffset.ofx), static_cast<int>(ctx.xyoffset.ofy));
++                     ctx.tex0.th, ctx.tex0.tfx, static_cast<int>(ctx.xyoffset.ofx), static_cast<int>(ctx.xyoffset.ofy),
++                     ctx.tex0.tbw, ctx.tex0.tcc, ctx.tex0.cbp, ctx.tex0.cpsm, ctx.tex0.csm, ctx.tex0.csa,
++                     static_cast<unsigned long long>(ctx.tex1), static_cast<unsigned long long>(ctx.clamp));
 +        for (int index = 0; index < batch.vertexCount; ++index)
 +        {
 +            const GSVertex &v = batch.vertices[index];
@@ -25287,10 +25269,10 @@ index 3f03464..74b3365 100644
      }
  
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 609270c..b9301cd 100644
+index 609270c..7c15f57 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -1,2472 +1,2983 @@
+@@ -1,2472 +1,3004 @@
 -#include "ps2_runtime.h"
 -#include "ps2_log.h"
 -#include "ps2_stubs.h"
@@ -27783,6 +27765,7 @@ index 609270c..b9301cd 100644
 +#include "ps2_frame_stats.h"
 +#include "ps2_postfx_crt.h"
 +#include "ps2_irq_stats.h"
++#include "ps2_overlay.h"
 +#include "ps2_sampling_profiler.h"
 +#include "ps2_video_clock.h"
 +#include "ps2_virtual_pad.h"
@@ -30593,6 +30576,18 @@ index 609270c..b9301cd 100644
 +        crtFilter.begin(&frameTex, presentWidth, presentHeight, dstWidth, dstHeight);
 +        DrawTexturePro(frameTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
 +        crtFilter.end();
++        if (ps2_overlay::enabled())
++        {
++            // PS2X_OVERLAY on the raylib window (cpu renderers); the hw renderer draws it in its own presenter.
++            const std::string overlayText = ps2_overlay::text();
++            if (!overlayText.empty())
++            {
++                const int fontSize = std::max(16, GetScreenHeight() / 36);
++                const int textWidth = MeasureText(overlayText.c_str(), fontSize);
++                DrawRectangle(8, 8, textWidth + 12, fontSize + 8, Color{0, 0, 0, 140});
++                DrawText(overlayText.c_str(), 14, 12, fontSize, Color{140, 255, 140, 255});
++            }
++        }
 +        if (m_debugUiInitialized && m_debugUiDrawCallback)
 +        {
 +            m_debugUiDrawCallback(*this, m_debugUiUserData);
@@ -30601,6 +30596,14 @@ index 609270c..b9301cd 100644
 +
 +        frameStats.tick(m_memory.gs().vsyncTick.load(std::memory_order_acquire));
 +        ++hostFrame;
++        if (ps2_overlay::enabled() && frameStats.lastGuestHz() > 0.0)
++        {
++            // Game FPS = new images per second (when the title reports its frames), else host presents.
++            const double gameFps = frameStats.lastGameFps() > 0.0 ? frameStats.lastGameFps() : frameStats.lastHostFps();
++            char overlayLine[48];
++            std::snprintf(overlayLine, sizeof(overlayLine), "FPS %.0f  VSYNC %.1f", gameFps, frameStats.lastGuestHz());
++            ps2_overlay::setText(overlayLine);
++        }
 +
 +        // PS2X_HEARTBEAT=1: one status line per second of host frames, to see where the guest is (stuck waiting,
 +        // drawing, idle) without the per-function trace of the aggressive-logs build.
