@@ -72,6 +72,28 @@ Quem lê o modo: `0x00126660` (posição da tela; 0 e 1 seguem o mesmo ramo), `0
 
 Verificado na cena 3D: divisor gravado como **60,0** no boot (`PS2X_MEMWATCH`); **59,94 / 59,95 vsync/s** na janela 7530-7640 (~30 quadros/s); oráculo a 50 Hz idêntico; a mesma sequência de eventos (aviso de chamada, abertura da caixa de diálogo, texto) acontece alguns vsyncs mais tarde que sem o ajuste, como esperado com a lógica em tempo real. Não verificado: durações cronometradas contra o console, vídeos pré-gravados e partes do jogo fora dessa cena.
 
+## 60 quadros por segundo de verdade (experimental, 01/12/2026)
+
+Meta do usuário: 60 imagens novas por segundo, não só 60 vsyncs. O tratador de VBlank (`0x19c11c`) copia o
+intervalo pedido (`+0x44`, `0x39117c`) para o intervalo em vigor (`+0x14`) a cada quadro, e o único lugar que
+grava o pedido é a inicialização (com `2`). `ghost_overrides.cpp` envolve a espera de quadro (`0x19c0c8`):
+
+- sempre: conta um quadro do jogo (`ps2_frame_flips::onGameFrame`), que vira a coluna `game_fps` do CSV de
+  `PS2X_FPS_LOG` e o `game_fps` do resumo `[perf]`. O jogo não troca o `DISPFB` (fica em `0x9400`: desenha
+  num buffer e copia para a tela), então a heurística genérica por `DISPFB` daria 0;
+- com `PS2X_GHOST_FPS=60` (e `PS2X_VIDEO_HZ=60`): troca o `2` por `1` antes de cada espera. O fator de tempo
+  passa a ser 1 vsync / 60 sozinho.
+
+Medido na rota longa (`pad_scripts/gameplay_30fps.txt`, depois de 45 s de jogo):
+
+| Modo | Imagens novas/s (média / pior segundo) | Relógio do jogo |
+|---|---|---|
+| sem limitador, relógio do convidado | 47,3 / 32 | — |
+| modo normal, limite de 60 | — (contador ainda sem a contagem do jogo) | 49,7 vsync/s = 85 % do tempo real |
+
+Ou seja: funciona, mas o computador ainda não acompanha; o jogo fica ~15 % lento. Falta desempenho (~1,3x na
+média, ~1,9x nos piores trechos). Não verificado ainda: física, animações e vídeos a 1 vsync por quadro.
+
 ## O que isso significa para a meta de 30 quadros
 
 - A 50 Hz e intervalo 2 não há como passar de 25.

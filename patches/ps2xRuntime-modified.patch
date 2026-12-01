@@ -13689,12 +13689,13 @@ index 1029cee..f356921 100644
      {
          PixelStorageTraits<C32>::Write(PageTableC32, data, bp, bw, x, y, value);
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-index db5cd08..6a44a8d 100644
+index db5cd08..39f70c2 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-@@ -1,7 +1,14 @@
+@@ -1,7 +1,15 @@
  #include "runtime/ee_scheduler.h"
  
++#include "ps2_frame_flips.h"
 +#include "ps2_irq_stats.h"
  #include "ps2_log.h"
  #include "ps2_runtime_macros.h"
@@ -13707,7 +13708,7 @@ index db5cd08..6a44a8d 100644
  
  #include <algorithm>
  #include <cassert>
-@@ -31,8 +38,12 @@ namespace
+@@ -31,8 +39,12 @@ namespace
      constexpr uint32_t WEF_OR = 0x01u;
      constexpr uint32_t WEF_CLEAR = 0x10u;
      constexpr uint32_t WEF_CLEAR_ALL = 0x20u;
@@ -13721,7 +13722,7 @@ index db5cd08..6a44a8d 100644
      constexpr uint64_t kAlarmTickMicroseconds = 64u;
      constexpr uint32_t kDebugPublishDispatchInterval = 4096u;
  
-@@ -50,7 +61,11 @@ namespace
+@@ -50,7 +62,11 @@ namespace
          return std::chrono::seconds(wholeSeconds) + std::chrono::nanoseconds(remainingNanoseconds);
      }
  
@@ -13734,7 +13735,7 @@ index db5cd08..6a44a8d 100644
      constexpr uint64_t kVBlankDurationCycles = microsecondsToEeCycles(500u);
      constexpr uint64_t kAlarmTickCycles = microsecondsToEeCycles(kAlarmTickMicroseconds);
  
-@@ -119,6 +134,7 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
+@@ -119,6 +135,7 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
      {
          std::lock_guard lock(m_eventMutex);
          m_events.clear();
@@ -13742,7 +13743,7 @@ index db5cd08..6a44a8d 100644
          m_deadlines.clear();
          m_pendingInvocations.clear();
      }
-@@ -146,8 +162,8 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
+@@ -146,8 +163,8 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
      main.status = EeThreadStatus::Ready;
      m_threads.emplace(main.id, std::move(main));
      m_readyQueues[0].push_back(kMainThreadId);
@@ -13753,7 +13754,7 @@ index db5cd08..6a44a8d 100644
                    EeEvent{EeEventType::VBlankStart, 0, 0});
      publishSnapshot();
  }
-@@ -333,8 +349,8 @@ void EeScheduler::run()
+@@ -333,8 +350,8 @@ void EeScheduler::run()
  
  void EeScheduler::requestStop()
  {
@@ -13764,7 +13765,7 @@ index db5cd08..6a44a8d 100644
      m_eventCv.notify_all();
  }
  
-@@ -349,7 +365,8 @@ void EeScheduler::postEvent(EeEvent event)
+@@ -349,7 +366,8 @@ void EeScheduler::postEvent(EeEvent event)
      {
          std::lock_guard lock(m_eventMutex);
          m_events.push_back(event);
@@ -13774,7 +13775,7 @@ index db5cd08..6a44a8d 100644
      }
      m_eventCv.notify_one();
  }
-@@ -1207,9 +1224,29 @@ int EeScheduler::addIrqHandler(bool dmac,
+@@ -1207,9 +1225,29 @@ int EeScheduler::addIrqHandler(bool dmac,
                                    sp,
                                    true,
                                    append ? ++tail : --head});
@@ -13804,7 +13805,7 @@ index db5cd08..6a44a8d 100644
  int EeScheduler::removeIrqHandler(bool dmac, uint32_t cause, int id)
  {
      assertExecutor();
-@@ -1230,6 +1267,10 @@ int EeScheduler::setIrqHandlerEnabled(bool dmac, int id, bool enabled)
+@@ -1230,6 +1268,10 @@ int EeScheduler::setIrqHandlerEnabled(bool dmac, int id, bool enabled)
      if (it != handlers.end())
      {
          it->second.enabled = enabled;
@@ -13815,7 +13816,7 @@ index db5cd08..6a44a8d 100644
      }
      return KE_OK;
  }
-@@ -1248,6 +1289,11 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
+@@ -1248,6 +1290,11 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
          {
              mask &= ~(1u << cause);
          }
@@ -13827,7 +13828,7 @@ index db5cd08..6a44a8d 100644
      }
      return KE_OK;
  }
-@@ -1255,9 +1301,18 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
+@@ -1255,9 +1302,18 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
  void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
  {
      assertExecutor();
@@ -13846,7 +13847,7 @@ index db5cd08..6a44a8d 100644
          return;
      }
      const auto &handlers = dmac ? m_dmacHandlers : m_intcHandlers;
-@@ -1265,10 +1320,32 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
+@@ -1265,10 +1321,32 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
      for (const auto &[id, handler] : handlers)
      {
          (void)id;
@@ -13882,7 +13883,7 @@ index db5cd08..6a44a8d 100644
          }
      }
      std::sort(matching.begin(), matching.end(), [](const EeIrqHandler &left, const EeIrqHandler &right)
-@@ -1753,22 +1830,31 @@ void EeScheduler::processPendingEvents()
+@@ -1753,22 +1831,31 @@ void EeScheduler::processPendingEvents()
              dispatchIrq(false, 9u + timer);
          }
      }
@@ -13926,7 +13927,7 @@ index db5cd08..6a44a8d 100644
      }
      applyPendingPreemption();
  }
-@@ -1777,11 +1863,17 @@ void EeScheduler::processDueDeadlines()
+@@ -1777,11 +1864,17 @@ void EeScheduler::processDueDeadlines()
  {
      for (;;)
      {
@@ -13945,7 +13946,7 @@ index db5cd08..6a44a8d 100644
              for (const ScheduledEvent &item : m_deadlines)
              {
                  if (item.deadlineCycle <= m_eeCycle &&
-@@ -1798,7 +1890,24 @@ void EeScheduler::processDueDeadlines()
+@@ -1798,7 +1891,24 @@ void EeScheduler::processDueDeadlines()
                  return;
              }
  
@@ -13971,7 +13972,7 @@ index db5cd08..6a44a8d 100644
              {
                  m_eventCv.wait_until(lock, pacingDeadline, [this]()
                                       { return !m_events.empty() ||
-@@ -1812,9 +1921,9 @@ void EeScheduler::processDueDeadlines()
+@@ -1812,9 +1922,9 @@ void EeScheduler::processDueDeadlines()
  
              const auto pacedNow = std::chrono::steady_clock::now();
              auto firstFuture = std::partition(m_deadlines.begin(), m_deadlines.end(),
@@ -13983,7 +13984,7 @@ index db5cd08..6a44a8d 100644
              due.insert(due.end(),
                         std::make_move_iterator(m_deadlines.begin()),
                         std::make_move_iterator(firstFuture));
-@@ -1850,8 +1959,8 @@ void EeScheduler::processDueDeadlines()
+@@ -1850,8 +1960,8 @@ void EeScheduler::processDueDeadlines()
                  scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
                                scheduled.hostDeadline + kVBlankDuration,
                                EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
@@ -13994,7 +13995,7 @@ index db5cd08..6a44a8d 100644
                                EeEvent{EeEventType::VBlankStart, 0, 0});
              }
              processEvent(scheduled.event);
-@@ -1867,8 +1976,49 @@ void EeScheduler::processEvent(const EeEvent &event)
+@@ -1867,8 +1977,50 @@ void EeScheduler::processEvent(const EeEvent &event)
          requestStop();
          break;
      case EeEventType::VBlankStart:
@@ -14017,6 +14018,7 @@ index db5cd08..6a44a8d 100644
 +            std::fflush(stdout);
 +        }
          m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
++        ps2_frame_flips::onVblank(m_runtime.memory().gs().dispfb1);
 +        if (ps2_gs_stream_hash::g_enabled)
 +        {
 +            // PS2X_GS_STREAM_HASH: close the GS stream interval of this vsync (with the display registers).
@@ -14044,7 +14046,7 @@ index db5cd08..6a44a8d 100644
          if ((m_vsyncTick & 1u) != 0u)
          {
              m_runtime.memory().gs().csr.fetch_or(0x2000ull, std::memory_order_acq_rel);
-@@ -1901,6 +2051,8 @@ void EeScheduler::processEvent(const EeEvent &event)
+@@ -1901,6 +2053,8 @@ void EeScheduler::processEvent(const EeEvent &event)
              queueInvocation(std::move(invocation));
          }
          dispatchIrq(false, 2u);
@@ -14053,7 +14055,7 @@ index db5cd08..6a44a8d 100644
          break;
      case EeEventType::ExternalWake:
          completeExternalWait(event.id, event.value, KE_OK);
-@@ -2026,17 +2178,46 @@ void EeScheduler::waitForEvent()
+@@ -2026,17 +2180,46 @@ void EeScheduler::waitForEvent()
          deadlineCycle = next->deadlineCycle;
          hostDeadline = next->hostDeadline;
      }

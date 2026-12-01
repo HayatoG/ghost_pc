@@ -1,4 +1,5 @@
 #include "ps2_frame_stats.h"
+#include "ps2_frame_flips.h"
 
 #include <algorithm>
 #include <iomanip>
@@ -14,7 +15,7 @@ namespace ps2_perf
             m_csv.open(csvPath, std::ios::out | std::ios::trunc);
             if (m_csv)
             {
-                m_csv << "t_s,fps,avg_ms,max_ms,guest_vsync_hz\n";
+                m_csv << "t_s,fps,avg_ms,max_ms,guest_vsync_hz,game_fps\n";
             }
             else
             {
@@ -31,6 +32,7 @@ namespace ps2_perf
             m_started = true;
             m_start = m_last = m_secondStart = now;
             m_firstVsync = m_lastVsync = m_secondStartVsync = guestVsyncTick;
+            m_firstFlips = m_secondStartFlips = ps2_frame_flips::count();
             return;
         }
         m_lastVsync = guestVsyncTick;
@@ -56,17 +58,23 @@ namespace ps2_perf
 
     void FrameStats::flushSecond(double elapsedSeconds)
     {
+        const uint64_t flips = ps2_frame_flips::count();
+        m_lastHostFps = static_cast<double>(m_secondFrames) / elapsedSeconds;
+        m_lastGuestHz = static_cast<double>(m_lastVsync - m_secondStartVsync) / elapsedSeconds;
+        m_lastGameFps = static_cast<double>(flips - m_secondStartFlips) / elapsedSeconds;
         if (m_csv && m_secondFrames > 0)
         {
             const double total = std::chrono::duration<double>(m_last - m_start).count();
             m_csv << std::fixed << std::setprecision(3) << total << ','
-                  << (static_cast<double>(m_secondFrames) / elapsedSeconds) << ','
+                  << m_lastHostFps << ','
                   << (m_secondSumMs / static_cast<double>(m_secondFrames)) << ','
                   << m_secondMaxMs << ','
-                  << (static_cast<double>(m_lastVsync - m_secondStartVsync) / elapsedSeconds) << '\n';
+                  << m_lastGuestHz << ','
+                  << m_lastGameFps << '\n';
             m_csv.flush();
         }
         m_secondStartVsync = m_lastVsync;
+        m_secondStartFlips = flips;
         m_secondFrames = 0;
         m_secondSumMs = 0.0;
         m_secondMaxMs = 0.0;
@@ -107,6 +115,7 @@ namespace ps2_perf
                   << " one_percent_low_fps=" << (p99 > 0.0 ? 1000.0 / p99 : 0.0)
                   << " max_ms=" << static_cast<double>(sorted.back())
                   << " guest_vsync_hz=" << guestHz
+                  << " game_fps=" << (durationSeconds > 0.0 ? static_cast<double>(ps2_frame_flips::count() - m_firstFlips) / durationSeconds : 0.0)
                   << " expected_vsync_hz=" << m_expectedVsyncHz
                   << " realtime_pct=" << realTimePercent
                   << std::endl;

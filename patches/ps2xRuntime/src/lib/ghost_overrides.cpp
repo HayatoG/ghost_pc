@@ -10,11 +10,14 @@
 // Addresses are specific to this exact ELF (sha256 9ddec626...); the match below also checks the entry point.
 
 #include "game_overrides.h"
+#include "ps2_frame_flips.h"
 #include "ps2_log.h"
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "ps2_video_clock.h"
 
+#include <cstdlib>
+#include <cstring>
 #include <iostream>
 
 namespace
@@ -74,9 +77,65 @@ namespace
         std::cout << "[ghost_overrides] 60 Hz video: game timing follows the game's own 60 Hz path" << std::endl;
     }
 
+    // Frame interval. The main loop init stores 2 (VBlanks per frame) at 0x39117c; the VBlank handler copies it
+    // to the interval in force every frame, and the end of frame computes the time step as VBlanks of the last
+    // frame / the 60 Hz divisor. PS2X_GHOST_FPS=60 (experimental, needs PS2X_VIDEO_HZ=60) asks for 1 VBlank per
+    // frame before each frame wait, so the game draws 60 new images per second if the host keeps up; the time
+    // step follows by itself (ghost_pc/docs/frame-pacing.md).
+    constexpr uint32_t kFrameWaitAddress = 0x0019C0C8u;
+    constexpr uint32_t kRequestedIntervalAddress = 0x0039117Cu;
+    constexpr uint32_t kOriginalInterval = 2u;
+    constexpr uint32_t kFastInterval = 1u;
+
+    PS2Runtime::RecompiledFunction g_frameWait = nullptr;
+
+    bool g_oneVblankPerFrame = false;
+
+    // Wraps the frame wait: counts game frames for the FPS meter/overlay and, with PS2X_GHOST_FPS=60, asks for
+    // one VBlank per frame.
+    void frameWaitWrapper(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (g_oneVblankPerFrame)
+        {
+            uint32_t interval = 0;
+            std::memcpy(&interval, rdram + kRequestedIntervalAddress, sizeof(interval));
+            if (interval == kOriginalInterval)
+            {
+                std::memcpy(rdram + kRequestedIntervalAddress, &kFastInterval, sizeof(kFastInterval));
+            }
+        }
+        ps2_frame_flips::onGameFrame();
+        g_frameWait(rdram, ctx, runtime);
+    }
+
+    void applyFrameRate(PS2Runtime &runtime)
+    {
+        if (!runtime.hasFunction(kFrameWaitAddress))
+        {
+            std::cerr << "[ghost_overrides] frame wait not found: no game FPS counter, PS2X_GHOST_FPS ignored" << std::endl;
+            return;
+        }
+        const char *fps = std::getenv("PS2X_GHOST_FPS");
+        if (fps != nullptr && std::strcmp(fps, "60") == 0)
+        {
+            if (ps2_clock::configuredVideoHz() == 60)
+            {
+                g_oneVblankPerFrame = true;
+                std::cout << "[ghost_overrides] PS2X_GHOST_FPS=60: 1 VBlank per frame (experimental)" << std::endl;
+            }
+            else
+            {
+                std::cerr << "[ghost_overrides] PS2X_GHOST_FPS=60 needs PS2X_VIDEO_HZ=60; ignored" << std::endl;
+            }
+        }
+        g_frameWait = runtime.lookupFunction(kFrameWaitAddress);
+        runtime.replaceFunction(kFrameWaitAddress, frameWaitWrapper);
+    }
+
     void applyGhostOverrides(PS2Runtime &runtime)
     {
         matchGameTimingToHost(runtime);
+        applyFrameRate(runtime);
 
         size_t bound = 0;
         for (const AddressOverride &entry : kOverrides)
