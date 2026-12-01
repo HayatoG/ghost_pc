@@ -1,0 +1,91 @@
+# Menus: titulo (Press START, vsync 2850-4370) e menu principal (4700-6740). Relogio = vsync de guest.
+# Regressao do corte de cadeias DMA longas (docs/visual-glitches.md): o menu tem de ficar parado e completo.
+900 CROSS
+910 -
+1150 CROSS
+1160 -
+1400 CROSS
+1410 -
+1500 START
+1510 -
+1900 START
+1910 -
+2300 START
+2310 -
+2850 shot t02850
+2890 shot t02890
+2930 shot t02930
+2970 shot t02970
+3010 shot t03010
+3050 shot t03050
+3090 shot t03090
+3130 shot t03130
+3170 shot t03170
+3210 shot t03210
+3250 shot t03250
+3290 shot t03290
+3330 shot t03330
+3370 shot t03370
+3410 shot t03410
+3450 shot t03450
+3490 shot t03490
+3530 shot t03530
+3570 shot t03570
+3610 shot t03610
+3650 shot t03650
+3690 shot t03690
+3730 shot t03730
+3770 shot t03770
+3810 shot t03810
+3850 shot t03850
+3890 shot t03890
+3930 shot t03930
+3970 shot t03970
+4010 shot t04010
+4050 shot t04050
+4090 shot t04090
+4130 shot t04130
+4170 shot t04170
+4210 shot t04210
+4250 shot t04250
+4290 shot t04290
+4330 shot t04330
+4370 shot t04370
+4405 START
+4415 -
+4700 shot t04700
+4760 shot t04760
+4820 shot t04820
+4880 shot t04880
+4940 shot t04940
+5000 shot t05000
+5060 shot t05060
+5120 shot t05120
+5180 shot t05180
+5240 shot t05240
+5300 shot t05300
+5360 shot t05360
+5420 shot t05420
+5480 shot t05480
+5540 shot t05540
+5600 shot t05600
+5660 shot t05660
+5720 shot t05720
+5780 shot t05780
+5840 shot t05840
+5900 shot t05900
+5960 shot t05960
+6020 shot t06020
+6080 shot t06080
+6140 shot t06140
+6200 shot t06200
+6260 shot t06260
+6320 shot t06320
+6380 shot t06380
+6440 shot t06440
+6500 shot t06500
+6560 shot t06560
+6620 shot t06620
+6680 shot t06680
+6740 shot t06740
+6800 quit

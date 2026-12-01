@@ -123,3 +123,31 @@ quadros/s, os dois campos vêm do mesmo quadro). Agora o padrão é o quadro int
 Medido na cena curta (`regress_scene3d.txt`), CPU contra `hw`: q07300 33,2 → 72,9 dB, q07500 36,8 → 74,3 dB, q07564
 40,4 → 47,0 dB, q07628 33,0 → 45,7 dB; pares de linhas iguais na cena 3D: 255 → 0. Só muda a apresentação: o fluxo do GS
 (oráculo) não muda.
+
+## Menus que reiniciavam a animação (01/12): cadeia de DMA cortada
+
+Sintoma: no menu principal e no menu de pausa, itens, textos, logo e anéis sumiam um a um e voltavam, em intervalos
+irregulares, como se a animação de entrada e saída se repetisse. Reproduzido sem apertar nada, igual nos três
+renderizadores, com e sem a thread do VU1, a 50 e 60 Hz e já nos executáveis de 04 e 05/11. No PCSX2 o menu fica parado.
+
+Causa: o runtime limitava cada cadeia de DMA (modo 1, `ps2_memory.cpp`) a **4096 tags** e descartava o resto sem
+avisar. O menu desenha o fundo de hexágonos primeiro, na mesma cadeia; quando os hexágonos crescem, o fim da lista
+(camada de linhas de varredura, barras, textos, logo, anéis) passa do limite. A "animação" era o ponto de corte
+andando para trás e para a frente.
+
+Como foi achado:
+
+1. Rastreio temporário da tarefa do título (`0x00229218`, estado em `+0x124`) e do objeto do menu (`0x001F38F4`,
+   `$a0`; estado em `+0x4480`, progresso das janelas em `+0x4374`/`+0x43BC`): com o menu sumindo, o estado fica parado
+   em `0x4e0` e o progresso em 1,0. O jogo não fecha o menu.
+2. `PS2X_GS_DUMP_VSYNC` num quadro com e noutro sem menu: o quadro sem menu não tem nenhum desenho do menu e tem sempre
+   3240 desenhos, terminando no meio do fundo.
+3. Limite de 4096 encontrado em `ps2_memory.cpp`; com o limite antigo o menu de pausa quebra do mesmo jeito.
+
+Correção: o DMAC do PS2 não tem esse limite. Ficou só uma proteção contra cadeia em laço (2^20 tags ou 64 MiB), que
+registra `[dmac] runaway chain cut` no log do jogo.
+
+Verificado: título (vsync 2850-4370), menu principal (4700-6740, `pad_scripts/menu_main.txt`) e menu de pausa
+(9640-10840, `pad_scripts/menu_pause.txt`) completos e parados nas capturas; nenhuma linha `[dmac]`. Oráculo do fluxo
+do GS determinístico; novo md5 `f786d81549004f1778fcf0fd09d0b4f1` (8400 linhas). Em relação a `f4e6cffd…` mudam só as
+linhas 2709-3539, as dos menus que antes saíam cortados; a cena 3D é idêntica.

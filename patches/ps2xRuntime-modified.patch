@@ -23065,10 +23065,10 @@ index 95126cc..264c813 100644
      {
          std::lock_guard<std::mutex> lock(m_hostFileMutex);
 diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
-index 0ce4bb4..0afaa29 100644
+index 0ce4bb4..136b3aa 100644
 --- a/ps2xRuntime/src/lib/ps2_memory.cpp
 +++ b/ps2xRuntime/src/lib/ps2_memory.cpp
-@@ -1,2544 +1,2798 @@
+@@ -1,2544 +1,2815 @@
 -#include "runtime/ps2_memory.h"
 -#include "runtime/ps2_address.h"
 -#include "runtime/gs/gs_frontend.h"
@@ -25668,6 +25668,7 @@ index 0ce4bb4..0afaa29 100644
 +}
 +#include <atomic>
 +#include <cstring>
++#include <iostream>
 +#include <limits>
 +#include <stdexcept>
 +#include <algorithm>
@@ -27130,7 +27131,12 @@ index 0ce4bb4..0afaa29 100644
 +                    uint32_t asr1 = m_ioRegisters[channelBase + 0x50];
 +                    uint32_t asp = (chcr >> 4) & 0x3u;
 +                    const bool tieEnabled = (chcr & (1u << 7)) != 0u;
-+                    const int kMaxChainTags = 4096;
++                    // Runaway guard only: the DMAC has no limit and a chain ends at its end tag. A tag takes 16
++                    // bytes, so 32 MiB of RAM cannot hold more than 2 Mi distinct ones; past these bounds the
++                    // chain is looping on bad data. A lower limit (4096) silently dropped the end of long display
++                    // lists, which games draw last (menus, HUD).
++                    constexpr int kMaxChainTags = 1 << 20;
++                    constexpr size_t kMaxChainBytes = 64u * 1024u * 1024u;
 +                    // Reuse the last buffer: growing a new vector for every chain showed up in the profile.
 +                    std::vector<uint8_t> chainBuf;
 +                    chainBuf.swap(m_spareChainBuffer);
@@ -27194,8 +27200,19 @@ index 0ce4bb4..0afaa29 100644
 +                    int tagsProcessed = 0;
 +                    uint32_t lastTagUpper = (chcr >> 16) & 0xFFFFu;
 +
-+                    while (tagsProcessed < kMaxChainTags)
++                    while (true)
 +                    {
++                        if (tagsProcessed >= kMaxChainTags || chainBuf.size() >= kMaxChainBytes)
++                        {
++                            static std::atomic<int> reports{0};
++                            if (reports.fetch_add(1, std::memory_order_relaxed) < 8)
++                            {
++                                std::cerr << "[dmac] runaway chain cut: channel=0x" << std::hex << channelBase
++                                          << " tadr=0x" << tagAddr << std::dec << " tags=" << tagsProcessed
++                                          << " bytes=" << chainBuf.size() << std::endl;
++                            }
++                            break;
++                        }
 +                        const uint32_t currentTagAddr = tagAddr;
 +                        const bool tagInSPR = isScratchpad(tagAddr);
 +                        uint32_t physTag = 0;
