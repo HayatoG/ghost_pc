@@ -70,7 +70,7 @@ python -I ../tools/iop_modules.py work/MODULES --json logs/iop_modules.json
 - [x] Contêiner `fpk` (magic `fpk\0`), `V3a` e `zim` documentados (`docs/fpk-format.md`, `docs/v3a-zim-format.md`).
 - [x] Estratégia: **recompilação estática com PS2Recomp** (base fixa e patches em `patches/`).
 - [x] O port passa por boot, menu de idioma, vídeo de abertura, título e cutscenes com legenda, e renderiza a primeira cena 3D de gameplay (04/11).
-- [x] Desempenho: GS por hardware (`PS2X_GS=hw`), VU1 nativo (padrão), cache do disco na RAM, filtro CRT, escala interna. Cena 3D: **28,3 vsync/s** contra 50 (05/11, `docs/relatorio-performance.md`); eram 2,96.
+- [x] Desempenho: GS por hardware (`PS2X_GS=hw`), VU1 nativo (padrão), cache do disco na RAM, filtro CRT, escala interna. Cena 3D: **29,2 vsync/s** contra 50 (30/11, loop do host limitado a 60; ~15 de 25 quadros/s; seção 10 de `docs/relatorio-performance.md`); eram 2,96. Meta do usuário: **30 quadros/s no jogo**.
 - [ ] **Desempenho (em andamento):** ordem de `docs/pcsx2-comparison.md`: (1) causa da espera de ~168 ms por vsync na thread do VU1 (ETW/WPR); (3) MPG idêntico não invalida; (2+11) VU1 em thread como no MTVU; (4) flags mortas no VU1 nativo; (5) acesso direto à RDRAM no código gerado.
 - [ ] Texto e retrato da caixa de diálogo não apareciam na cena 3D em 04/11 (causa não investigada). Brilho do holofote difere no `hw`.
 - [ ] **Som** ausente. Memory card não testado.

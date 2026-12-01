@@ -41,6 +41,8 @@ Mesma janela para todas (7530-7620, recalculada em 30/11 a partir dos CSV):
 
 *Gráfico `fps-gameplay`: vsync/s na janela de gameplay para cada configuração; a linha tracejada é o alvo de 50 Hz.*
 
+> **Atualização de 30/11:** com a janela única e o limite de 60 no loop do host, a cena mede **29,2 vsync/s (~14,6 quadros/s)**; os números acima são de 05/11 e não se repetem hoje (seção 10).
+
 ## 2. Metodologia
 
 - **Máquina:** Ryzen 7 5700X3D (8 núcleos, 16 threads lógicas), 31,9 GB de RAM, Windows 11, MSVC 14.44.
@@ -174,6 +176,22 @@ Atribuir o ganho de 2,96 para 28,33 a cada mudança exige medir uma por vez; hoj
 2. Atacar o que o perfil 2 mostra: VU1 (23%), guest+VU0 (17,1%) e runtime do EE (11,5%) na thread do jogo, na ordem de [`pcsx2-comparison.md`](pcsx2-comparison.md) (começando pelo ETW na espera de ~168 ms).
 3. Medir o menu de idioma, o custo do CRT e o tempo de tocar 1 `.cpp` de gs; preencher o link do `build_dev`.
 4. Repetir o perfil do host com o mesmo renderer do "antes" para uma comparação 1:1.
+
+## 10. Medições de 30/11/2026 (janela única e limite do loop do host)
+
+Mesma cena 3D, `PS2X_GS=hw`, janela de vsync 7530-7640, pad script `perf_scene3d.txt`, Discord e Edge fechados (o overlay da NVIDIA se reabre sozinho e ficou ligado). Duas corridas por configuração, alternadas.
+
+| Configuração | Corridas (vsync/s) | Média | Quadros de jogo/s | CPU média (núcleos) |
+|---|---|---:|---:|---:|
+| Executável de 05/11, loop do host sem limite | 22,65 / 22,38 | 22,5 | ~11,3 | 1,15 |
+| Janela única, loop do host sem limite | 25,57 / 26,50 | 26,0 | ~13,0 | 0,93 |
+| **Janela única, limite de 60 no loop do host (padrão do launcher)** | **29,46 / 28,95** | **29,2** | **~14,6** | 0,36 |
+
+- **Vsync não é quadro.** Nesta cena o jogo desenha **um quadro a cada 2 vsyncs** (hash do fluxo GS: 50 quadros em 110 vsyncs). A velocidade original PAL é 50 vsync/s = **25 quadros/s**.
+- **O ambiente mudou desde 05/11.** O executável que deu 28,3 naquele dia deu 21,4 a 22,7 hoje, com ou sem Discord e Edge abertos (21,5 e 21,4 com eles). A causa é desconhecida; comparações entre dias não valem sem repetir a base.
+- **Janela única:** +16% sobre o executável de 05/11 sem limite (+21% na série com os apps abertos). A janela do host escondida deixou de disputar a GPU a cada troca de buffer.
+- **As medições antigas usavam `PS2X_TARGET_FPS=0`**, que não é o que o jogador usa: o launcher define 60 (`game.toml`). Sem limite, o loop do host rodava a milhares de voltas por segundo e custava desempenho do jogo. A partir de hoje a referência é 60.
+- CPU média é da corrida inteira, que inclui trechos à velocidade máxima.
 
 ## Como regenerar
 
