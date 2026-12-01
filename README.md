@@ -34,12 +34,28 @@ launcher-rs\target\release\ps2launch-gui.exe --game ghost_pc
 
 Com gamepad virtual e capturas: acrescente `--pad-script ghost_pc\pad_scripts\smoke.txt --shot-dir ghost_pc\logs\shots`. No renderizador padrão (`hw`) as capturas saem pretas sem `--hw-cpuframe`. Opções e variáveis `PS2X_*`: `../launcher-rs/README.md`.
 
-## Estado (última verificação no jogo: 05/11/2026)
+## Decorrer do projeto
+
+Resumo cronológico. A história completa, com o porquê de cada decisão, está no `roteiro-video.md` da base genérica.
+
+| Quando | O que aconteceu |
+|---|---|
+| Início | Dump identificado (`SLES_530.20`, PAL). Ghidra com a extensão do R5900: crt0 legível, 7 462 funções. Catálogo dos 9 módulos do IOP. |
+| Formatos | Contêiner `fpk` comum a todos os `.BIN`, compressão `V3a` (LHA lh5) e texturas `zim` (10 445 decodificadas) documentados. |
+| Estratégia | Recompilação estática com o PS2Recomp (base fixa, patches neste repositório). O primeiro link com LTCG falhou com `Stack overflow`; o perfil de medição desliga LTCG e logs. |
+| Boot até a história | Heap do IOP, pools do runtime dentro da memória de vídeo, arredondamento de `cvt.w.s`, flags MAC do VU0, VF0 constante, DMA do scratchpad, `PMULTH`, `MAX` do VU e UNPACK do VIF0 corrigidos, um por vez. Vídeo de abertura, título, cutscenes com legenda. |
+| 04/11/2026 | Primeira cena 3D de gameplay (caixa de diálogo funciona), a ~3 vsync/s. |
+| 05/11 | VU1 nativo (~4x), GS por hardware em D3D11, filtro CRT, cache do disco na RAM, rebuild de 12 min para 35 s. Cena 3D a 28,3 vsync/s. |
+| 30/11 | Retomada: docs corrigidos, base `e563698` fixada, `ghost.toml` versionado, janela rosa e build cego a cabeçalhos corrigidos. |
+| 01/12 | Thread do VU1 corrigida (29,6 para 49,2 vsync/s). Ghidra: o jogo pede 2 vsyncs por quadro, então 50 Hz limita a 25 quadros/s. Com 60 Hz e o caminho NTSC do próprio jogo: **59,94 vsync/s = 30 quadros/s** na cena 3D, na velocidade certa. **60 Hz virou o padrão** do `game.toml`. |
+| 01/12 | Rota longa de gameplay (`pad_scripts/gameplay_30fps.txt`) achou um trecho a 2-5 vsync/s perto do mar. Causa: o port aplicava ao `JR` do VU1 a regra do "VI antigo" que só vale para desvios condicionais (conferido no microVU do PCSX2); o microprograma pulava para a rotina errada, estragava uma constante e ficava em laço até o teto de ciclos ([`docs/vu1-native.md`](docs/vu1-native.md)). Corrigido: **rota longa no modo normal a 60,01 vsync/s = 30,00 quadros/s** de média, pior segundo 59,0. |
+
+## Estado (última verificação no jogo: 01/12/2026)
 
 - Passa por boot, menu de idioma, vídeo de abertura, título e cutscenes com legenda, e chega à primeira cena 3D de gameplay.
 - Na cena 3D, em 04/11, cenário, cores e personagem estavam parecidos com a referência do PCSX2; o texto e o retrato da caixa de diálogo **não apareciam** (causa não investigada).
 - **Sem som.** Memory card não testado.
-- **Gameplay 3D quase na velocidade original:** com vídeo a 60 Hz (`PS2X_VIDEO_HZ=60`) a cena fica em ~59,95 vsync/s (01/12), **30 quadros/s** com a velocidade do jogo ajustada ([`docs/frame-pacing.md`](docs/frame-pacing.md)). Desde 01/12 o `game.toml` liga 60 Hz por padrão (`PS2X_VIDEO_HZ=50` no ambiente volta ao PAL original, 25 quadros/s). Medido numa única cena; numa rota longa há um trecho que cai para 2 a 5 vsync/s (em investigação).
+- **Gameplay 3D quase na velocidade original:** com vídeo a 60 Hz (`PS2X_VIDEO_HZ=60`) a cena fica em ~59,95 vsync/s (01/12), **30 quadros/s** com a velocidade do jogo ajustada ([`docs/frame-pacing.md`](docs/frame-pacing.md)). Desde 01/12 o `game.toml` liga 60 Hz por padrão (`PS2X_VIDEO_HZ=50` no ambiente volta ao PAL original, 25 quadros/s). Medido também numa rota longa de gameplay (~200 s, várias áreas): média de 30,00 quadros/s, pior segundo 29,5, depois da correção do `JR` do VU1. Vídeos pré-gravados a 60 Hz ainda não conferidos.
 
 ## Desempenho
 Relatório completo (metodologia, antes/depois, build, CPU/RAM/GPU, pendências): [`docs/relatorio-performance.md`](docs/relatorio-performance.md). Dados e fontes: `docs/perf/data.json`. Gráficos regenerados por `powershell -NoProfile -File tools\make_report.ps1`.
@@ -55,6 +71,8 @@ Relatório completo (metodologia, antes/depois, build, CPU/RAM/GPU, pendências)
 Medição final (05/11, exe congelado, cena 3D, janela de vsync 7530-7640): **2,96 -> 28,3 vsync/s (~9,6x)**, com CPU serial 8,74, CPU em faixas 22,59, GS por hardware 28,33 (janela 7530-7620; serial 25,07). Comparando na mesma janela e pelo mesmo cálculo, o ganho é de ~9,3x. **Ainda ~1,8x abaixo do alvo de 50 vsync/s.** Uma corrida por configuração, CSV de 1 s e janela por interpolação (ressalvas no relatório). Editar um header comum: 12+ min -> 34,6 s.
 
 ![Uso de CPU](docs/img/uso-cpu.svg)
+
+Depois disso (01/12, cena 3D, mesma janela, `PS2X_THREADS=vu`): 49,2 vsync/s a 50 Hz e **59,94-59,95 vsync/s a 60 Hz** (30 quadros/s), seção 12 do relatório. Na rota longa (`pad_scripts/gameplay_30fps.txt`, janela 7742-19688, modo normal, limite de 60): 14,7 quadros/s antes da correção do `JR` do VU1 e **30,00 quadros/s** depois (pior segundo 59,0 vsync/s).
 
 Itens ainda **[PENDENTE]**: menu de idioma com o build novo, custo do CRT, tocar 1 `.cpp` de gs, link do `build_dev`.
 

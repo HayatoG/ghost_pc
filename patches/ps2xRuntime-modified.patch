@@ -6518,10 +6518,10 @@ index c6b5e23..2c0846e 100644
      std::vector<uint32_t> m_completedDmacCauses;
  
 diff --git a/ps2xRuntime/include/runtime/ps2_vu1.h b/ps2xRuntime/include/runtime/ps2_vu1.h
-index cf3ef07..84ac0da 100644
+index cf3ef07..9386856 100644
 --- a/ps2xRuntime/include/runtime/ps2_vu1.h
 +++ b/ps2xRuntime/include/runtime/ps2_vu1.h
-@@ -1,299 +1,340 @@
+@@ -1,299 +1,341 @@
 -#ifndef PS2_VU1_H
 -#define PS2_VU1_H
 -
@@ -7155,6 +7155,7 @@ index cf3ef07..84ac0da 100644
 +    float normalizeResult(float value, uint32_t &laneFlags) const;
 +    uint32_t microAddressMask() const;
 +    int32_t readBranchVi(uint8_t reg) const;
++    int32_t readJumpVi(uint8_t reg) const;
 +    void recordViWriteForBranch(uint8_t reg, int32_t oldValue);
 +    void reportReservedInstruction(bool upper, uint32_t instruction);
 +    float broadcast(const float *vf, uint8_t bc);
@@ -25284,10 +25285,10 @@ index 3f03464..74b3365 100644
      }
  
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 609270c..d29d7b0 100644
+index 609270c..b9301cd 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -1,2472 +1,2950 @@
+@@ -1,2472 +1,2983 @@
 -#include "ps2_runtime.h"
 -#include "ps2_log.h"
 -#include "ps2_stubs.h"
@@ -28568,6 +28569,25 @@ index 609270c..d29d7b0 100644
 +        {
 +            PS2Runtime *rt = s_vuThreadRuntime;
 +            ps2_perf::registerProfiledVuThread();
++            // PS2X_VU1_WATCH_QW=N (diagnostico): mudancas do qword N entre chamadas e dentro de cada chamada.
++            static const long watchQw = std::getenv("PS2X_VU1_WATCH_QW") ? std::atol(std::getenv("PS2X_VU1_WATCH_QW")) : -1;
++            static uint32_t lastAfter[4] = {};
++            static const unsigned long long watchFrom =
++                std::getenv("PS2X_VU1_WATCH_FROM") ? std::strtoull(std::getenv("PS2X_VU1_WATCH_FROM"), nullptr, 10) : 0ull;
++            static int watchReports = 0;
++            if (watchQw >= 0 && rt->m_memory.gs().vsyncTick.load(std::memory_order_relaxed) < watchFrom)
++                watchReports = 0; // so conta a partir do vsync pedido
++            const int watchLimit = (watchQw >= 0 && rt->m_memory.gs().vsyncTick.load(std::memory_order_relaxed) >= watchFrom) ? 600 : 0;
++            uint32_t watchBefore[4] = {};
++            if (watchQw >= 0)
++                std::memcpy(watchBefore, rt->m_memory.getVU1Data() + watchQw * 16, sizeof(watchBefore));
++            if (watchReports < watchLimit && std::memcmp(watchBefore, lastAfter, 16) != 0 && watchBefore[1] != 0x8000u)
++            {
++                ++watchReports;
++                std::fprintf(stderr, "[vu1-watch] entre chamadas: %08x %08x %08x %08x -> %08x %08x %08x %08x (antes de pc=0x%x)\n",
++                             lastAfter[0], lastAfter[1], lastAfter[2], lastAfter[3], watchBefore[0], watchBefore[1],
++                             watchBefore[2], watchBefore[3], h.a);
++            }
 +            rt->m_vu1.state().dBitEnabled = (h.c & 2u) != 0u;
 +            rt->m_vu1.state().tBitEnabled = (h.c & 4u) != 0u;
 +            const uint32_t top = h.b & 0xFFFFu;
@@ -28578,6 +28598,20 @@ index 609270c..d29d7b0 100644
 +            else
 +                rt->m_vu1.execute(rt->m_memory.getVU1Code(), PS2_VU1_CODE_SIZE, rt->m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
 +                                  rt->m_gs, &rt->m_memory, h.a, top, itop, 65536);
++            if (watchQw >= 0)
++            {
++                uint32_t watchAfter[4];
++                std::memcpy(watchAfter, rt->m_memory.getVU1Data() + watchQw * 16, sizeof(watchAfter));
++                if (watchReports < watchLimit && std::memcmp(watchBefore, watchAfter, 16) != 0 && watchAfter[1] != 0x8000u)
++                {
++                    ++watchReports;
++                    std::fprintf(stderr, "[vu1-watch] na chamada pc=0x%x top=%u msc=%u: %08x %08x %08x %08x -> %08x %08x %08x %08x vsync=%llu\n",
++                                 h.a, top, h.c & 1u, watchBefore[0], watchBefore[1], watchBefore[2], watchBefore[3], watchAfter[0],
++                                 watchAfter[1], watchAfter[2], watchAfter[3],
++                                 static_cast<unsigned long long>(rt->m_memory.gs().vsyncTick.load(std::memory_order_relaxed)));
++                }
++                std::memcpy(lastAfter, watchAfter, sizeof(lastAfter));
++            }
 +            if (rt->m_vu1.state().stoppedByD || rt->m_vu1.state().stoppedByT)
 +            {
 +                // O modo serial publicaria VPU_STAT D/T ja na volta da chamada; aqui o EE ja seguiu com 0.
@@ -30840,10 +30874,10 @@ index 52af841..5598725 100644
  
      std::lock_guard<std::mutex> lock(m_mutex);
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
-index c11c027..fa10986 100644
+index c11c027..1d67249 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 +++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
-@@ -1,783 +1,909 @@
+@@ -1,783 +1,933 @@
 -// Based on Blackline Interactive implementation
 -#include "runtime/ps2_memory.h"
 -#include <cstring>
@@ -31687,6 +31721,24 @@ index c11c027..fa10986 100644
 +        uint32_t alignment;
 +    };
 +
++    // PS2X_VU1_WATCH_QW=N (diagnostico): registra os UNPACKs que mudam o qword N da memoria de dados da VU1.
++    void reportWatchedWrite(const VifUnpack &unpack, const VIFRegisters &regs, uint32_t vuDataSize, uint32_t destVec,
++                            const uint32_t *before, const uint32_t *after)
++    {
++        static const long watch = std::getenv("PS2X_VU1_WATCH_QW") ? std::atol(std::getenv("PS2X_VU1_WATCH_QW")) : -1;
++        static int reported = 0;
++        if (watch < 0 || vuDataSize != PS2_VU1_DATA_SIZE || destVec != static_cast<uint32_t>(watch) || reported >= 400 ||
++            std::memcmp(before, after, 16) == 0 || after[1] == 0x8000u)
++            return;
++        ++reported;
++        std::fprintf(stderr,
++                     "[vu1-watch] qw=%u %08x %08x %08x %08x -> %08x %08x %08x %08x unpack addr=%u num=%u cl=%u wl=%u vn=%u "
++                     "vl=%u mask=%d mode=%u tops=%u\n",
++                     destVec, before[0], before[1], before[2], before[3], after[0], after[1], after[2], after[3],
++                     unpack.vuAddr, unpack.writeVectorCount, unpack.cl, unpack.wl, unpack.vn, unpack.vl,
++                     unpack.maskEnable ? 1 : 0, regs.mode, regs.tops);
++    }
++
 +    // Decodes one UNPACK into VU data memory, applying STCYCL, STMASK, STMOD, ROW and COL. Shared by VIF0 and VIF1.
 +    void writeUnpackedVectors(const VifUnpack &unpack, VIFRegisters &regs, uint8_t *vuData, uint32_t vuDataSize, uint32_t addressMask)
 +    {
@@ -31838,6 +31890,9 @@ index c11c027..fa10986 100644
 +            {
 +                uint32_t copyBytes = (unpack.bytesPerVector < 16u) ? unpack.bytesPerVector : 16u;
 +                std::memcpy(vuData + destOff, srcVec, copyBytes);
++                uint32_t written[4];
++                std::memcpy(written, vuData + destOff, sizeof(written));
++                reportWatchedWrite(unpack, regs, vuDataSize, destVec, lanes, written);
 +                continue;
 +            }
 +
@@ -31893,7 +31948,10 @@ index c11c027..fa10986 100644
 +                lanes[field] = writeVal;
 +            }
 +
++            uint32_t before[4];
++            std::memcpy(before, vuData + destOff, sizeof(before));
 +            std::memcpy(vuData + destOff, lanes, sizeof(lanes));
++            reportWatchedWrite(unpack, regs, vuDataSize, destVec, before, lanes);
 +        }
 +    }
 +
@@ -32537,10 +32595,10 @@ index c11c027..fa10986 100644
 +    }
 +}
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index 0aa29db..88d5339 100644
+index 0aa29db..fcc3d66 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-@@ -1,1838 +1,1846 @@
+@@ -1,1838 +1,1852 @@
 -#include "runtime/ps2_vu1.h"
 -#include "runtime/gs/ps2_gif_arbiter.h"
 -#include "runtime/gs/gs_frontend.h"
@@ -34648,6 +34706,12 @@ index 0aa29db..88d5339 100644
 +    return m_state.vi[reg];
 +}
 +
++int32_t VU1Interpreter::readJumpVi(uint8_t reg) const
++{
++    // JR/JALR: no branch backup (see the JR case in ps2_vu1_lower.cpp).
++    return reg == 0u ? 0 : m_state.vi[reg];
++}
++
 +void VU1Interpreter::recordViWriteForBranch(uint8_t reg, int32_t oldValue)
 +{
 +    if (reg == 0u)
@@ -36226,10 +36290,10 @@ index 0aa29db..88d5339 100644
 +        std::fesetround(previousRoundingMode);
 +}
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_lower.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_lower.cpp
-index d44ad7d..61e43e5 100644
+index d44ad7d..e688c17 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_lower.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_lower.cpp
-@@ -1,789 +1,813 @@
+@@ -1,789 +1,816 @@
 -#include "runtime/ps2_vu1.h"
 -#include "runtime/gs/ps2_gif_arbiter.h"
 -#include "runtime/gs/gs_frontend.h"
@@ -37317,8 +37381,11 @@ index d44ad7d..61e43e5 100644
 +    }
 +    case 0x24: // JR
 +    {
++        // JR/JALR read the current VI: the "old value after an integer op" rule is only for the conditional
++        // branches (PCSX2 microVU: analyzeBranchVI is called by mVUanalyzeCondBranch*, not by mVUanalyzeJump).
++        // Ghost in the Shell relies on it: "IADDIU vi1, vi0, 0xc9; JR vi1" must land on 0x648 (ghost_pc/docs/vu1-native.md).
 +        uint8_t is = VIS(instr);
-+        uint32_t target = ((uint32_t)(uint16_t)readBranchVi(is) * 8u) & pcMask;
++        uint32_t target = ((uint32_t)(uint16_t)readJumpVi(is) * 8u) & pcMask;
 +        m_state.branchPending = true;
 +        m_state.branchTarget = target;
 +        m_state.branchDelay = 1;
@@ -37328,7 +37395,7 @@ index d44ad7d..61e43e5 100644
 +    {
 +        uint8_t it = VIT(instr);
 +        uint8_t is = VIS(instr);
-+        uint32_t target = ((uint32_t)(uint16_t)readBranchVi(is) * 8u) & pcMask;
++        uint32_t target = ((uint32_t)(uint16_t)readJumpVi(is) * 8u) & pcMask;
 +        if (it != 0)
 +            m_state.vi[it] = (int32_t)((m_state.pc + 16) / 8);
 +        m_state.branchPending = true;

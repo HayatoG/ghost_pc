@@ -1336,12 +1336,12 @@ struct VU1InterpreterAccess::Native
             takeBranch(s, target);
             return;
         }
-        case L_JR:
-            takeBranch(s, ((uint32_t)(uint16_t)branchVi(vu, p.lViS) * 8u) & st.pcMask);
+        case L_JR: // JR/JALR read the current VI, no branch backup (see the JR case in ps2_vu1_lower.cpp)
+            takeBranch(s, ((uint32_t)(uint16_t)(p.lViS != 0u ? s.vi[p.lViS] : 0) * 8u) & st.pcMask);
             return;
         case L_JALR:
         {
-            const uint32_t target = ((uint32_t)(uint16_t)branchVi(vu, p.lViS) * 8u) & st.pcMask;
+            const uint32_t target = ((uint32_t)(uint16_t)(p.lViS != 0u ? s.vi[p.lViS] : 0) * 8u) & st.pcMask;
             if (p.lViT != 0u)
                 s.vi[p.lViT] = (int32_t)((s.pc + 16) / 8);
             takeBranch(s, target);

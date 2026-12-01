@@ -223,6 +223,32 @@ Team). **Nenhum trecho foi copiado**; o código é próprio e segue o interpreta
 
 O PS2Recomp também é GPL-3, então não há conflito de licença.
 
+## JR/JALR não usam o backup do VI (01/12/2026)
+
+**Sintoma:** na rota longa (`pad_scripts/gameplay_30fps.txt`, perto do mar) o jogo caía para 2-5 vsync/s. A
+thread do VU1 gastava ~280 ms por vsync: centenas de chamadas do programa `0x1000` (e depois do `0x0020`)
+batiam no teto de 65 536 ciclos.
+
+**Como foi achado:**
+1. `PS2X_PROFILE_THREAD=vu` (amostrador na thread do VU1): o tempo estava em `Native::run`, não no GS.
+2. `PS2X_VU1_RECORD` + `tests/vu1_replay`: num trecho de 2 vsyncs, 290 chamadas do `0x1000` presas no teto,
+   contra no máximo 3 394 ciclos num trecho normal. O laço em `0x0420`-`0x0448` só sai quando
+   `vi10 & vi13 != 0`, e `vi13` (máscara `0x8000`) vem do qword 912 da memória de dados.
+3. `PS2X_VU1_WATCH_QW=912` (vigia no UNPACK do VIF e em volta de cada chamada): o VIF sempre grava o valor
+   certo; a **primeira** corrupção é feita pelo próprio `0x1000`, que grava vértices no qword 912.
+4. Rastreio da primeira chamada presa (cópia do interpretador com trace, fora do repositório): o microcódigo
+   faz `IADDIU vi1, vi0, 0xc9` e logo depois `JR vi1`. O port aplicava ao `JR` a regra do VI antigo e pulava
+   para `0x400` (valor anterior de `vi1`), uma rotina que percorre lixo como lista. Na chamada boa o mesmo
+   programa vai para `0xc9 × 8 = 0x648`.
+
+**Regra correta:** no microVU do PCSX2, `analyzeBranchVI` (o valor do VI de antes da instrução inteira) só é
+chamado por `mVUanalyzeCondBranch1/2` (IBEQ, IBNE, IBLTZ, IBGTZ, IBLEZ, IBGEZ); `mVUanalyzeJump` (JR/JALR)
+lê o valor atual. Corrigido no interpretador (`readJumpVi`) e no executor nativo (`L_JR`/`L_JALR`).
+
+**Verificado fora do jogo:** na gravação da primeira chamada ruim, a chamada passa de 65 536 ciclos sem
+pacote GIF para 1 707 ciclos com pacote; interpretador e nativo continuam idênticos entre si. O `ref/` do
+harness (interpretador congelado) mantém o comportamento antigo, então diverge nessas chamadas por desenho.
+
 ## Riscos
 
 - O caminho rápido das flags depende do arredondamento para zero no MXCSR (o `run` ativa) e de FTZ/DAZ
