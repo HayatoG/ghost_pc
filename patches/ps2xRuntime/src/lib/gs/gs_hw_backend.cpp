@@ -43,7 +43,8 @@ namespace
 
     // Draw flags (F_* in gs_hw_shaders.h)
     constexpr uint32_t F_TME = 0x001u, F_STQ = 0x002u, F_UVROUND = 0x004u, F_UVTRUNC = 0x008u, F_LINEAR = 0x010u,
-                       F_FGE = 0x020u, F_SRCSURF = 0x040u, F_BLEND = 0x080u, F_FBA = 0x100u, F_DSTMASK = 0x400u;
+                       F_FGE = 0x020u, F_SRCSURF = 0x040u, F_BLEND = 0x080u, F_FBA = 0x100u, F_DSTMASK = 0x400u,
+                       F_SHBLEND = 0x800u;
 
     // Constants of the CRT presentation filter for a source rectangle inside a texture; empty = no filter.
     gs_rhi::GfxDevice::FilterConstantsFn PresentFilter([[maybe_unused]] uint32_t srcWidth, [[maybe_unused]] uint32_t srcHeight,
@@ -673,7 +674,7 @@ std::string GSHwBackend::StatsLine() const
       << " batches=" << s.batches << " two_pass=" << s.twoPass << " surfaces=" << m_surfaces.size() << " created=" << s.surfacesCreated
       << " writebacks=" << s.writebacks << " loads=" << s.loads << " upload_pages=" << s.uploadPages << " readbacks=" << s.readbacks
       << " readback_pages=" << s.readbackPages << " tex_rt=" << s.rtSampled << " tex_vram=" << s.vramSampled
-      << " feedback=" << s.feedbackCopies << " approx_blend=" << s.unsupportedBlend << " partial_mask=" << s.partialMask
+      << " feedback=" << s.feedbackCopies << " approx_blend=" << s.unsupportedBlend << " shader_blend=" << s.shaderBlend << " partial_mask=" << s.partialMask
       << " date=" << s.date << " pabe=" << s.pabe << " flush_key=" << s.flushKey << " (target=" << s.whyTarget << " src=" << s.whySource << " pso=" << s.whyPipeline
       << " tex=" << s.whyTex << " tex1=" << s.whyClut << " other=" << s.whyOther << ")" << " flush_coh=" << s.flushCoherence
       << " cpu_why=(prim=" << s.cpuWhy[0] << " fpsm=" << s.cpuWhy[1] << " zpsm=" << s.cpuWhy[2] << " tpsm=" << s.cpuWhy[3]
@@ -1750,16 +1751,14 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
     gs_rhi::BlendDesc blend{};
     blend.writeMask = mask;
     uint32_t blendBits = 0;
+    bool inexactBlend = false;
     if (st.prim.abe)
     {
         if (st.pabe)
             ++m_stats.pabe;
         if (!MapBlend(ctx.alpha, fpsm == GS_PSM_CT24, blend, blendBits))
-        {
-            if (m_options.verbose && m_stats.unsupportedBlend < 8)
-                std::cout << "[gs-hw] approximate blend alpha=0x" << std::hex << (ctx.alpha & 0xFFu) << std::dec << std::endl;
-            ++m_stats.unsupportedBlend;
-        }
+            inexactBlend = true; // exact in the shader below when t0 is free, else approximated
+
         blend.writeMask = mask;
         flags |= F_BLEND;
         key.blendFix = static_cast<uint32_t>((ctx.alpha >> 32) & 0xFFu);
@@ -1968,6 +1967,37 @@ bool GSHwBackend::SubmitGpuLocked(const GSPrimitiveBatch &batch)
     MakeCurrentLocked(*color, framePages);
     if (zs)
         MakeCurrentLocked(*zs, zPages);
+
+    if (inexactBlend && (bitMask || source))
+    {
+        // t0 is taken: keep the fixed-function approximation
+        if (m_options.verbose && m_stats.unsupportedBlend < 8)
+            std::cout << "[gs-hw] approximate blend alpha=0x" << std::hex << (ctx.alpha & 0xFFu) << std::dec << std::endl;
+        ++m_stats.unsupportedBlend;
+    }
+    else if (inexactBlend)
+    {
+        // Blends the fixed-function unit cannot express (e.g. Cd*Ad: the GS scales by Ad/128, so 0x80 = 1.0
+        // and up to ~2.0, while D3D's destination alpha is a/255): the shader reads Cd/Ad from a
+        // pre-primitive copy of the covered pixels and evaluates ((A-B)*C>>7)+D itself, blending off.
+        Surface *fb = feedbackOf(color);
+        FlushBatchLocked();
+        EndPassLocked();
+        const uint32_t sc = m_options.scale;
+        const gs_rhi::Rect r{static_cast<uint32_t>(bx0) * sc, static_cast<uint32_t>(by0) * sc, static_cast<uint32_t>(bx1 - bx0 + 1) * sc,
+                             static_cast<uint32_t>(by1 - by0 + 1) * sc};
+        m_device->CopySurface(*fb->tex, r.x, r.y, *color->tex, r);
+        ++m_stats.feedbackCopies;
+        if (m_options.verbose && m_stats.shaderBlend < 8)
+            std::cout << "[gs-hw] shader blend alpha=0x" << std::hex << (ctx.alpha & 0xFFu) << " fix=0x" << ((ctx.alpha >> 32) & 0xFFu)
+                      << " fbp=0x" << ctx.frame.fbp << std::dec << std::endl;
+        ++m_stats.shaderBlend;
+        source = fb;
+        flags = (flags & ~F_BLEND) | F_SHBLEND;
+        blend.enable = false;
+        blendBits = static_cast<uint32_t>(ctx.alpha & 0xFFu) | (static_cast<uint32_t>((ctx.alpha >> 32) & 0xFFu) << 8) |
+                    ((fpsm == GS_PSM_CT24 ? 1u : 0u) << 16);
+    }
 
     if (bitMask)
     {

@@ -67,7 +67,10 @@ reinterpretação de forma geral, com um write-back por troca de dono, sem readb
 - **Blend**: `(A-B)*C>>7 + D` vira `Cs*fs + Cd*fd`. O shader pré-multiplica o termo de Cs (com As ou FIX) e o blender faz o
   termo de Cd com `SRC1_ALPHA` (dual source = As/128), `BLEND_FACTOR` (FIX/128) ou `DEST_ALPHA`; sinais negativos viram
   `SUBTRACT`/`REV_SUBTRACT`. `Cs*Ad` (0x58, comum neste jogo) usa `DEST_ALPHA` como fator de origem e o shader escala Cs por
-  255/128 (o alvo guarda a/255). CT24: Ad = 0x80. Aproximados (contados em `approx_blend`): `Cd*(1+C)` e Ad do lado de Cd.
+  255/128 (o alvo guarda a/255). CT24: Ad = 0x80. Sem forma exata na mistura fixa (`Cd*(1+C)`, Ad do lado de Cd, ex.: `0x99`
+  = `Cd*Ad`): desde 01/12 o shader faz a conta inteira (`F_SHBLEND`, contado em `shader_blend`) a partir de uma cópia do alvo na
+  caixa da primitiva, com a mistura fixa desligada; só quando o t0 já está ocupado (textura de alvo ou máscara de bits) continua
+  aproximado (`approx_blend`).
 - **Alpha test**: `KEEP` = `discard`; `FB_ONLY`/`ZB_ONLY`/`RGB_ONLY` = dois passes no mesmo lote (aprovados com tudo;
   reprovados com máscara de cor/Z do AFAIL), como no PCSX2. `ATST=NEVER` vira só o ramo de falha.
 - **Z**: D32F com `z·2⁻²⁴` (exato para Z16/Z24; Z32 com `2⁻³²`, com perda acima de 2²⁴); `ZTST` → `GREATER_EQUAL`/`GREATER`.
@@ -155,9 +158,10 @@ Máquina: RTX 2060 (6 GiB), outros agentes rodando ao mesmo tempo (números abso
 Diferença visível restante: o **brilho do holofote** (cadeia de glow 0x172 → 0x180 → 0x188…0x1AE, sprites de 64×64 que se
 realimentam: o mesmo alvo é textura e destino com deslocamento de meio texel e blend aditivo). A CPU de referência lê, dentro do
 mesmo sprite, texels que ela própria acabou de escrever (efeito do cache de página de textura do `GSCpuBackend`); o hardware lê a
-cópia de feedback do início da primitiva, então o glow sai mais fraco. Não é óbvio qual dos dois é o comportamento do GS real
-(o GS também tem cache de textura). **Resolvido em 01/12/2026:** o PCSX2 usa `autoFlush` neste jogo para corrigir justamente a
-intensidade do bloom, ou seja, a semântica da CPU é a certa (`docs/visual-glitches.md`). O resto (cena, personagem, HUD) bate com ±1–3 nos canais.
+cópia de feedback do início da primitiva, então o glow sai mais fraco. Essa explicação estava **errada** (01/12/2026): a causa era
+a mistura `ALPHA 0x99` (`Cd*Ad/128`) nos alvos 0x1A0…0x1AE, aproximada pela mistura fixa do D3D, que só tem `a/255` (fator até
+1,0; no GS vai até ~2,0). Com a mistura no shader (seção 2.2) essas superfícies batem com a CPU (~56 dB, erro máximo 6) e o halo
+fica próximo do PCSX2 com renderizador de software (`docs/visual-glitches.md`). O resto (cena, personagem, HUD) bate com ±1–3 nos canais.
 
 Tempo do GS no replay (`hwbench`, inclui esperar a GPU no fim) contra o rasterizador de CPU atual (`bench new`), mesma gravação:
 | Gravação | CPU (`GSCpuBackend`) | HW x1 | HW x4 |

@@ -143,6 +143,7 @@ static uint4 gMisc;
 #define F_FBA      0x100u
 #define F_SRCDEPTH 0x200u
 #define F_DSTMASK  0x400u
+#define F_SHBLEND  0x800u
 
 Texture2D<float4> gSurf : register(t0);
 ByteAddressBuffer gTex : register(t1);
@@ -494,6 +495,21 @@ PSOut PSMain(VSOut input)
         uint dst = PackColor(gSurf.Load(int3((int)input.pos.x, (int)input.pos.y, 0)));
         uint src = c.r | (c.g << 8) | (c.b << 16) | (outA << 24);
         o.c0 = UnpackColor((src & ~gSrc.y) | (dst & gSrc.y));
+    }
+    if ((flags & F_SHBLEND) != 0u)
+    {
+        // GS blend in the shader (blending off): Cd/Ad from the pre-primitive copy on t0; gMisc.w = ALPHA
+        // A | B<<2 | C<<4 | D<<6, FIX<<8, CT24<<16. Alpha is not blended (As), COLCLAMP clamps.
+        uint4 d = uint4(gSurf.Load(int3((int)input.pos.x, (int)input.pos.y, 0)) * 255.0f + 0.5f);
+        uint b = gMisc.w;
+        uint selA = b & 3u, selB = (b >> 2) & 3u, selC = (b >> 4) & 3u, selD = (b >> 6) & 3u;
+        int cval = (selC == 0u) ? (int)c.a : ((selC == 1u) ? (((b >> 16) & 1u) != 0u ? 128 : (int)d.a) : (int)((b >> 8) & 0xFFu));
+        int3 cs3 = int3(c.rgb), cd3 = int3(d.rgb);
+        int3 va = (selA == 0u) ? cs3 : ((selA == 1u) ? cd3 : int3(0, 0, 0));
+        int3 vb = (selB == 0u) ? cs3 : ((selB == 1u) ? cd3 : int3(0, 0, 0));
+        int3 vd = (selD == 0u) ? cs3 : ((selD == 1u) ? cd3 : int3(0, 0, 0));
+        int3 res = clamp(((va - vb) * cval >> 7) + vd, 0, 255);
+        o.c0 = float4(float3(res) / 255.0f, (float)outA / 255.0f);
     }
     o.c1 = float4(0.0f, 0.0f, 0.0f, saturate(factor));
     o.depth = (gXform.z > 0.0f) ? floor(input.pos.z / gXform.z + 0.5f) * gXform.z : input.pos.z;

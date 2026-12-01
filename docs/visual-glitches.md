@@ -10,7 +10,7 @@ uma rodada anterior em `logs/pcsx2_g`, com o BIOS do usuário, só local). Nenhu
 | Defeito | Onde | Causa | Estado |
 |---|---|---|---|
 | Franjas verde/magenta em tudo que brilha (lâmpadas do holofote, emblema do peito, bordas claras) | CPU e `hw` | UV de sprite truncado e amostrado no centro do pixel (abaixo) | **corrigido** (01/12) |
-| Halo do holofote mais fraco no `hw` | só `hw` | o sprite do glow lê texels que ele mesmo escreve; o `hw` lê a cópia do início do draw | pendente: a CPU está certa (abaixo) |
+| Halo do holofote mais fraco no `hw` | só `hw` | mistura `Cd·Ad` (fator = alfa do destino sobre 128, até ~2,0) aproximada pela mistura fixa do D3D (alfa/255, até 1,0) | **corrigido** (01/12): mistura no shader (abaixo) |
 | Linha horizontal escura curta em algumas cenas de corte (ex.: `q07500`, abaixo do rosto) | CPU e `hw` | não investigada | pendente |
 
 ## Franjas verde/magenta: a matriz de cor do fim do quadro
@@ -41,8 +41,22 @@ oráculo do fluxo do GS idêntico (md5 `9546272c…`), ou seja, a lógica do jog
 
 ## Halo do holofote
 
-A cadeia de glow (`FBP 0x172 → 0x180 → 0x188…0x1AE`, `docs/gs-hw-backend.md` 5.1) desenha sprites 64×64 que são textura e destino
-ao mesmo tempo, com meio texel de deslocamento e blend aditivo. A CPU lê dentro do mesmo sprite o que acabou de escrever; o `hw`
-lê a cópia feita no começo do draw e o halo sai mais fraco. O PCSX2 marca este jogo com `autoFlush: 1 # Fixes light bloom
-intensity` (`GameIndex.yaml`, `SLES-53020`): força o mesmo comportamento da CPU. Logo, o certo é o da CPU, e o `hw` precisa
-desenhar essa cadeia em passos menores (ou copiar o alvo entre primitivas).
+A cadeia de glow (`FBP 0x172 → 0x180 → 0x188…0x1AE`) desenha sprites pequenos que são textura e destino ao mesmo tempo, com meio
+texel de deslocamento e blend aditivo. Primeira hipótese (descartada): a diferença viria de a CPU ler, dentro do mesmo sprite, o
+que acabou de escrever, enquanto o `hw` lê uma cópia do começo do draw. O PCSX2 marca este jogo com `autoFlush: 1 # Fixes light
+bloom intensity` (`GameIndex.yaml`, `SLES-53020`), mas o comentário do `autoflush` no código dele diz que a página da textura fica
+no cache durante a primitiva, isto é, a semântica por primitiva do `hw`. Não era isso.
+
+A referência decidiu: o PCSX2 com o **renderizador de software** (1x, BIOS do usuário, só local; teclas e capturas dirigidas pela
+janela dele, `../tools/pcsx2_drive.ps1`) mostra o halo forte, como a nossa CPU. Medindo as superfícies da cadeia no harness
+(`gsreplay hwcompare`), a diferença aparecia já nos primeiros alvos e o `hw` contava `approx_blend` > 0: nos alvos `0x1A0…0x1AE` a
+cadeia usa `ALPHA 0x99` = `Cd·Ad/128` (o destino escalado pelo próprio alfa; `PS2X_GS_HW_VERBOSE=1` lista esses draws). No GS o fator é `Ad/128`, de modo que 0x80 vale 1,0 e o valor pode passar disso; a mistura fixa do D3D
+só oferece `a/255`, no máximo 1,0, e o `MapBlend` aproximava. O halo saía com cerca de metade da intensidade.
+
+Correção (`gs_hw_backend.cpp`, `F_SHBLEND`): quando a mistura não tem forma exata na mistura fixa e o slot de textura t0 está livre,
+o backend copia a área coberta do alvo antes da primitiva (a mesma cópia de realimentação usada pela máscara de bits parcial) e o
+pixel shader calcula `((A − B)·C >> 7) + D` em inteiros, com a mistura fixa desligada. Na cena de teste são 16 primitivas por quadro
+(`shader_blend=16`, `approx_blend=0`).
+
+Verificado: no harness as superfícies `0x1A0…0x1AE` passaram a bater com a CPU (~56 dB, erro máximo 6 de 255, onde antes a CPU dava
+o dobro); na captura `q07628` o `hw` mostra o halo, próximo do PCSX2 em software (o dele ainda se estende um pouco mais à direita).

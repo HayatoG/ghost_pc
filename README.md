@@ -49,11 +49,12 @@ Resumo cronológico. A história completa, com o porquê de cada decisão, está
 | 30/11 | Retomada: docs corrigidos, base `e563698` fixada, `ghost.toml` versionado, janela rosa e build cego a cabeçalhos corrigidos. |
 | 01/12 | Thread do VU1 corrigida (29,6 para 49,2 vsync/s). Ghidra: o jogo pede 2 vsyncs por quadro, então 50 Hz limita a 25 quadros/s. Com 60 Hz e o caminho NTSC do próprio jogo: **59,94 vsync/s = 30 quadros/s** na cena 3D, na velocidade certa. **60 Hz virou o padrão** do `game.toml`. |
 | 01/12 | Rota longa de gameplay (`pad_scripts/gameplay_30fps.txt`) achou um trecho a 2-5 vsync/s perto do mar. Causa: o port aplicava ao `JR` do VU1 a regra do "VI antigo" que só vale para desvios condicionais (conferido no microVU do PCSX2); o microprograma pulava para a rotina errada, estragava uma constante e ficava em laço até o teto de ciclos ([`docs/vu1-native.md`](docs/vu1-native.md)). Corrigido: **rota longa no modo normal a 60,01 vsync/s = 30,00 quadros/s** de média, pior segundo 59,0. |
+| 01/12 | Glitches visuais comparados com o PCSX2: as franjas verde/magenta em tudo que brilha vinham do UV dos sprites (truncado e amostrado no centro do pixel) numa matriz de cor que o jogo faz no fim do quadro; corrigido nos dois renderizadores ([`docs/visual-glitches.md`](docs/visual-glitches.md)). Contador de FPS na tela (`PS2X_OVERLAY`) e opções novas no launcher. |
 
 ## Estado (última verificação no jogo: 01/12/2026)
 
 - Passa por boot, menu de idioma, vídeo de abertura, título e cutscenes com legenda, e chega à primeira cena 3D de gameplay.
-- Na cena 3D, em 04/11, cenário, cores e personagem estavam parecidos com a referência do PCSX2; o texto e o retrato da caixa de diálogo **não apareciam** (causa não investigada).
+- Na cena 3D (01/12), cenário, cores, personagem e caixa de diálogo (com texto) batem com a referência do PCSX2 depois da correção das franjas coloridas. O halo dos holofotes no `hw` foi corrigido no mesmo dia (mistura `Cd·Ad` calculada no shader). Diferença conhecida: uma linha escura curta em algumas cenas de corte, presente também na CPU ([`docs/visual-glitches.md`](docs/visual-glitches.md)).
 - **Sem som.** Memory card não testado.
 - **Gameplay 3D quase na velocidade original:** com vídeo a 60 Hz (`PS2X_VIDEO_HZ=60`) a cena fica em ~59,95 vsync/s (01/12), **30 quadros/s** com a velocidade do jogo ajustada ([`docs/frame-pacing.md`](docs/frame-pacing.md)). Desde 01/12 o `game.toml` liga 60 Hz por padrão (`PS2X_VIDEO_HZ=50` no ambiente volta ao PAL original, 25 quadros/s). Medido também numa rota longa de gameplay (~200 s, várias áreas): média de 30,00 quadros/s, pior segundo 29,5, depois da correção do `JR` do VU1. Vídeos pré-gravados a 60 Hz ainda não conferidos.
 
