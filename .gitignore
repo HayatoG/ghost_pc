@@ -1,0 +1,27 @@
+# Dump e conteudo do jogo: nunca versionar
+*.iso
+*.bin
+*.img
+*.elf
+*.irx
+*.png
+*.wav
+*.mpg
+*.pss
+*.vag
+*.adx
+*.tm2
+*.dat
+S[CL]??_???.??
+# Extraido, gerado (codigo levantado do jogo), terceiros e saidas
+/work/
+/extracted/
+/generated/
+/recompiled/
+/third_party/
+/build/
+/out/
+/logs/
+/source.local
+__pycache__/
+*.pyc

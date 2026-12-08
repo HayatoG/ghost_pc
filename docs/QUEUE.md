@@ -1,0 +1,15 @@
+# QUEUE — fatia vertical, em ordem
+
+Proposta do agente sob o `/goal` do dono (08/12/2026); o dono pode reordenar. Cada item fecha por um gate.
+
+- [x] Q0. M0 sem oráculo: branch, manifesto, lifter fixado, `make.py check`. **Gate:** `setup` + `check` com 0 falhas contra a ISO.
+- [ ] Q1. Compilar as ferramentas do lifter original (analisador e recompilador, sem runtime). **Gate:** binários gerados, log guardado.
+- [ ] Q2. Inventário de funções do ELF, do zero. **Gate:** contagem e bytes de `.text` cobertos/não cobertos medidos.
+- [ ] Q3. `make.py gen`: levantar o ELF para `generated/`. **Gate:** relatório de funções levantadas e instruções não suportadas; duas execuções idênticas.
+- [ ] Q4. Oráculo de instrução (inteiros MIPS III) contra referência independente. **Gate:** vetores com bordas, divergências contadas.
+- [ ] Q5. Oráculo para FPU, MMI e VU0 macro do R5900 (depende de U1). **Gate:** idem.
+- [ ] Q6. Compilar o código levantado e o runtime com `/fp:strict`. **Gate:** log sem `/fp:fast`, link concluído.
+- [ ] Q7. Boot headless até o primeiro quadro, com todo alvo ausente e syscall sem HLE contados. **Gate:** relatório da execução.
+- [ ] Q8. `--verify N` lockstep na abertura. **Gate:** 0 divergências não contadas.
+- [ ] Q9. Primeiro quadro 1× comparado com referência. **Gate:** métrica registrada.
+- [ ] Q10. Repetir Q7–Q9 expandindo: menu, título, primeira fase, depois áudio, controles e saves.
