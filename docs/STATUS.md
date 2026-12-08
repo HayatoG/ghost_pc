@@ -23,7 +23,7 @@ Ghidra 12.1.4 + ghidra-emotionengine-reloaded 2.1.39, projeto novo; exportador d
 | Marco | Estado |
 |---|---|
 | M0 | em andamento: hashes, ignore, lifter fixado e `make.py check` prontos; **falta o oráculo** |
-| M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; FPU **divergente** (arredondamento, Q6b); MMI conferida salvo `PMADDW/PMSUBW`; desvios e VU **não medidos** |
+| M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; FPU conferida na faixa normal salvo sinal de zero; MMI conferida salvo `PMADDW/PMSUBW`; desvios e VU **não medidos** |
 | M2–M5 | não iniciados |
 
 ## Conformidade (`make.py diff`, 08/12/2026)
@@ -46,11 +46,16 @@ Sensibilidade conferida com erro injetado (Unicorn: 299 acusados; PCSX2: 288). O
 | arredondamento para zero (experimento) | 14 | 0 | 998 | 457 |
 
 \* denormais, expoente 255 e saturação: o PCSX2 satura expoente 255, então aqui é referência fraca.
-Restantes na faixa normal com truncamento: `MAX/MIN` entre `+0` e `-0` (2) e `SQRT(-0)` (12; o comentário do lifter diz que o hardware dá `+0`, não verificado). O `diff` fica vermelho até o Q6b.
+Restantes na faixa normal com truncamento: `MAX/MIN` entre `+0` e `-0` (2) e `SQRT(-0)` (12; o comentário do lifter diz que o hardware dá `+0`, não verificado). O Corrigido no Q6b; o `diff` segue vermelho pelos casos restantes.
 
 ### MMI (126 codificações, 12 600 vetores, PCSX2 interpretador)
 Lifter original: **34 instruções divergiam** (7 usadas pelo jogo). Com `src/ee/ghost_mmi.h` (Q5b): **2 divergem**, `PMADDW` e `PMSUBW`, nenhuma no `.text` do jogo.
 Relevantado em 08/12/2026: 42 350 arquivos, digest `84e5fdb6…`, duas execuções iguais.
+
+## Build (08/12/2026)
+MSVC 2022, 1434 unidades, 0 com `/fp:fast`, 1373 com `/fp:strict`; link concluído (137 MB). Sem LTCG (o `link.exe` estoura a pilha com `/GL`).
+A thread do jogo trunca (`src/ee/ghost_fp_mode.h`, Q6b): FPU na faixa normal sem diferença de 1 ULP; restam 14 casos de sinal de zero (`MAX`, `MIN`, `SQRT(-0)`).
+O link usa `/FORCE:MULTIPLE` (do projeto original): símbolos duplicados não falham.
 
 ## Desconhecidos abertos
 - U2: alvos reais dos 4546 saltos indiretos (só aparecem em execução).

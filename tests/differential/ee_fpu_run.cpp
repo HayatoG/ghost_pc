@@ -1,7 +1,9 @@
 // Executa o C++ levantado de COP1: entrada "caso fs ft fd acc fcr31" (hex), saida "fd acc fcr31".
 // Registradores fixos: fs = $f1, ft = $f2, fd = $f3.
-// Com o argumento "trunc" o host arredonda para zero; sem ele usa o padrao, como o runtime faz.
+// Roda no modo de ponto flutuante do runtime (src/ee/ghost_fp_mode.h); com o argumento "host" usa o
+// padrao do compilador, para medir o efeito.
 #include "ps2_runtime_macros.h"
+#include "../../src/ee/ghost_fp_mode.h"
 #include <bit>
 #include <cstdio>
 #include <memory>
@@ -9,8 +11,8 @@
 
 int main(int argc, char**)
 {
-    if (argc > 1)
-        _MM_SET_ROUNDING_MODE(_MM_ROUND_TOWARD_ZERO);
+    if (argc == 1)
+        ghost_set_guest_fp_mode();
     auto ctx = std::make_unique<R5900Context>();
     unsigned index = 0, fs = 0, ft = 0, fd = 0, acc = 0, fcr = 0;
     while (std::scanf("%u %x %x %x %x %x", &index, &fs, &ft, &fd, &acc, &fcr) == 6)

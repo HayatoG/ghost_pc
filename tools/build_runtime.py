@@ -7,20 +7,18 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import patch_lifter
+from patch_lifter import replace_exact
+
 FAST_LINE = "/fp:fast # fast math (graphics friendly)"
 # Extensoes GCC/Clang que o MSVC nao aceita no lifter fixado: (arquivo, texto, troca, ocorrencias esperadas).
+# Sem geracao de codigo no link: com /GL + /LTCG o link.exe estoura a pilha sobre o codigo levantado.
+NO_LTCG = ["/GL # whole program opt", "/LTCG # link-time code generation"]
 MSVC_FIXES = [
     ("src/lib/gs/gs_cpu_backend.cpp", "__attribute__((always_inline)) inline", "__forceinline", 8),
     ("src/lib/gs/ps2_gs_memory.cpp", "__attribute__((flatten)) ", "", 2),
 ]
 JOBS = 8  # cada cl.exe de um lote grande passa de 1 GB de RAM
-
-
-def replace_exact(path: Path, old: str, new: str, expected: int = 1) -> None:
-    text = path.read_text(encoding="utf-8")
-    if (count := text.count(old)) != expected:
-        raise ValueError(f"{path}: esperava {expected} ocorrencia(s) de '{old}', achei {count}")
-    path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
 
 
 def stage(root: Path) -> Path:
@@ -31,6 +29,10 @@ def stage(root: Path) -> Path:
     shutil.copytree(root / lock["path"], source, ignore=shutil.ignore_patterns(".git"))
     runtime = source / "ps2xRuntime"
     replace_exact(runtime / "cmake/ReleaseMode.cmake", FAST_LINE, "/fp:strict")
+    patch_lifter.patch_runtime(root, runtime)
+    patch_lifter.patch_guest_fp_mode(root, runtime)
+    for line in NO_LTCG:
+        replace_exact(runtime / "cmake/ReleaseMode.cmake", line, "")
     for name, old, new, expected in MSVC_FIXES:
         replace_exact(runtime / name, old, new, expected)
     generated = root / "generated"
@@ -64,7 +66,7 @@ def build(root: Path, log_path: Path) -> tuple[int, dict]:
         "@echo off",
         f'call "{install / "VC/Auxiliary/Build/vcvars64.bat"}" || exit /b 1',
         f'"{cmake}" -S "{source}" -B "{out}" -G Ninja -DCMAKE_BUILD_TYPE=Release -DPS2X_BUILD_RECOMP=OFF '
-        "-DPS2X_BUILD_ANALYZER=OFF -DPS2X_BUILD_TEST=OFF -DPS2X_BUILD_STUDIO=OFF || exit /b 1",
+        "-DPS2X_ENABLE_LTO=OFF -DPS2X_BUILD_ANALYZER=OFF -DPS2X_BUILD_TEST=OFF -DPS2X_BUILD_STUDIO=OFF || exit /b 1",
         f'"{cmake}" --build "{out}" --target ps2EntryRunner --parallel {JOBS} || exit /b 1',
     ]) + "\n", encoding="utf-8")
     with log_path.open("w", encoding="utf-8", errors="replace") as stream:

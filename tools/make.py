@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comando unico do projeto: python -I tools/make.py <setup|lifter|inventory|gen|diff|build|check> [--source <iso>]
+"""Comando unico do projeto: python -I tools/make.py <setup|lifter|inventory|gen|diff|build|run|check> [--source <iso>] [--seconds N]
 
 setup  clona/fixa o PS2Recomp e valida o dump
 lifter aplica as nossas alteracoes numa copia do PS2Recomp e compila as ferramentas em build/lifter
@@ -7,6 +7,7 @@ inventory analisa o ELF do zero (precisa de GHIDRA_INSTALL_DIR) e mede a cobertu
 gen    levanta o ELF para generated/ duas vezes e compara
 diff   oraculo diferencial (saida 0 completo, 1 divergencia, 2 com lacunas)
 build  compila o codigo levantado e o runtime com /fp:strict
+run    extrai o disco para work/disc e executa o port por --seconds segundos, com relatorio
 check  testes + gates estaticos + dump (se informado)
 Saida: 0 sem falhas (SKIP = nao verificado), 1 com falha. Log em logs/.
 """
@@ -30,6 +31,7 @@ import dump  # noqa: E402
 import generate  # noqa: E402
 import inventory  # noqa: E402
 import patch_lifter  # noqa: E402
+import run_game  # noqa: E402
 
 log = logging.getLogger("make")
 
@@ -98,8 +100,9 @@ def unit_tests() -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("target", choices=["setup", "lifter", "inventory", "gen", "diff", "build", "check"])
+    parser.add_argument("target", choices=["setup", "lifter", "inventory", "gen", "diff", "build", "run", "check"])
     parser.add_argument("--source", help="ISO original do jogo")
+    parser.add_argument("--seconds", type=float, default=30, help="duracao do alvo run")
     args = parser.parse_args()
     (ROOT / "logs").mkdir(exist_ok=True)
     stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -135,6 +138,14 @@ def main() -> int:
             log.error("dump ausente ou invalido: %s", errors if source else "use --source")
             return 1
         report = inventory.run(ROOT, source, ROOT / f"logs/ghidra_{stamp}.log")
+        log.info("%s", json.dumps(report))
+        return 0
+    if args.target == "run":
+        if not source or not source.is_file():
+            log.error("dump ausente: use --source")
+            return 1
+        manifest = json.loads((ROOT / "docs/binary-manifest.json").read_text(encoding="utf-8"))
+        report = run_game.run(ROOT, source, manifest, args.seconds, ROOT / f"logs/run_{stamp}.log")
         log.info("%s", json.dumps(report))
         return 0
     if args.target == "setup":

@@ -4,7 +4,7 @@
 Divergencias sao separadas em duas classes: "normal" (operandos e resultado esperado normais ou zero, sem
 saturacao) e "special" (denormais, expoente 255, saturacao). Na segunda o PCSX2 e' referencia fraca: ele
 satura expoente 255. O bit de condicao conta como resultado; os demais bits do FCR31 sao contados a parte.
-`trunc` como argumento roda o C++ levantado com arredondamento para zero (experimento, nao e' o runtime).
+O C++ levantado roda no modo de ponto flutuante do runtime; o argumento `host` mede o padrao do host.
 NAO COBERTO: LWC1/SWC1/MTC1/MFC1/CTC1/CFC1 isolados e desvios BC1. Saida 0/1/2 como os demais.
 """
 from __future__ import annotations
@@ -96,7 +96,7 @@ def main() -> int:
     totals = {key: sum(e[key] for e in report.values()) for key in ("normal", "normal_1ulp", "special", "flags_only")}
     full = {"oracle": "PCSX2 interpretador", "encodings": len(cases), "vectors": len(rows), "totals": totals,
             "by_instruction": report}
-    (ROOT / f"logs/differential_ee_fpu{'_trunc' if sys.argv[1:] else ''}.json").write_text(json.dumps(full, indent=2), encoding="utf-8")
+    (ROOT / f"logs/differential_ee_fpu{'_host' if sys.argv[1:] else ''}.json").write_text(json.dumps(full, indent=2), encoding="utf-8")
     print(f"encodings={len(cases)} vetores={len(rows)} totais={totals}")
     for name, e in report.items():
         print(name, {k: v for k, v in e.items() if not k.startswith("first")}, e.get("first_normal", ""))

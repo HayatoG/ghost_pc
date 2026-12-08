@@ -14,6 +14,8 @@ HOOK = HOOK_ANCHOR + """        if (std::string replaced = ghostMmiOverride(inst
 """
 INCLUDE_ANCHOR = '#include "ps2_runtime_calls.h"\n'
 MACROS_END = "#endif // PS2_RUNTIME_MACROS_H"
+GAME_THREAD = 'ThreadNaming::SetCurrentThreadName("GameThread");\n'
+RUNTIME_INCLUDE = '#include "ps2_runtime_macros.h"\n'
 
 
 def replace_exact(path: Path, old: str, new: str, expected: int = 1) -> None:
@@ -35,6 +37,14 @@ def patch_runtime(root: Path, runtime: Path) -> None:
     """O C++ emitido pelo lifter alterado chama ghost_mmi:: pelos macros do runtime."""
     shutil.copy2(root / "src/ee/ghost_mmi.h", runtime / "include/ghost_mmi.h")
     replace_exact(runtime / "include/ps2_runtime_macros.h", MACROS_END, f'#include "ghost_mmi.h"\n\n{MACROS_END}')
+
+
+def patch_guest_fp_mode(root: Path, runtime: Path) -> None:
+    """A thread do jogo entra em arredondamento para zero antes de executar o guest."""
+    shutil.copy2(root / "src/ee/ghost_fp_mode.h", runtime / "include/ghost_fp_mode.h")
+    source = runtime / "src/lib/ps2_runtime.cpp"
+    replace_exact(source, RUNTIME_INCLUDE, RUNTIME_INCLUDE + '#include "ghost_fp_mode.h"\n')
+    replace_exact(source, GAME_THREAD, GAME_THREAD + "        ghost_set_guest_fp_mode();\n")
 
 
 def stage_lifter(root: Path) -> Path:

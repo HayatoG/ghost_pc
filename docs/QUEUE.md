@@ -9,8 +9,8 @@ Proposta do agente sob o `/goal` do dono (08/12/2026); o dono pode reordenar. Ca
 - [x] Q4. Oráculo de instrução (inteiros MIPS III) contra referência independente. **Gate:** vetores com bordas, divergências contadas.
 - [ ] Q5. **(parcial: FPU e MMI medidas; falta VU0)** Oráculo para FPU, MMI e VU0 macro do R5900 (depende de U1). **Gate:** idem.
 - [x] Q5b. Corrigir no lifter as MMI divergentes, primeiro as que o jogo usa, por alteração ancorada numa cópia (o `third_party` fica limpo), e relevantar. **Gate:** `test_ee_mmi.py` sem divergência nas usadas pelo jogo.
-- [ ] Q6. Compilar o código levantado e o runtime com `/fp:strict`. **Gate:** log sem `/fp:fast`, link concluído.
-- [ ] Q6b. Threads do guest em arredondamento para zero (FPU), por alteração ancorada no runtime, sem afetar o host onde não deve. **Gate:** `test_ee_fpu.py` com o modo do runtime sem divergência normal de 1 ULP.
+- [x] Q6. Compilar o código levantado e o runtime com `/fp:strict`. **Gate:** log sem `/fp:fast`, link concluído.
+- [x] Q6b. Threads do guest em arredondamento para zero (FPU), por alteração ancorada no runtime, sem afetar o host onde não deve. **Gate:** `test_ee_fpu.py` com o modo do runtime sem divergência normal de 1 ULP.
 - [ ] Q7. Boot headless até o primeiro quadro, com todo alvo ausente e syscall sem HLE contados. **Gate:** relatório da execução.
 - [ ] Q8. `--verify N` lockstep na abertura. **Gate:** 0 divergências não contadas.
 - [ ] Q9. Primeiro quadro 1× comparado com referência. **Gate:** métrica registrada.
