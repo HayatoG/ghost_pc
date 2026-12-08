@@ -18,6 +18,12 @@ VU_ANCHOR = """    std::string CodeGenerator::translateVUInstruction(const Instr
 VU_HOOK = VU_ANCHOR + """        if (std::string replaced = ghostVu0Override(inst); !replaced.empty())
             return replaced;
 """
+SPECIAL_ANCHOR = """    std::string CodeGenerator::translateSpecialInstruction(const Instruction &inst)
+    {
+"""
+SPECIAL_HOOK = SPECIAL_ANCHOR + """        if (std::string replaced = ghostSpecialOverride(inst); !replaced.empty())
+            return replaced;
+"""
 EMPTY_CHAIN_ANCHOR = """                    // else if (channelBase == 0x10009000u)
                     // {
 
@@ -38,6 +44,30 @@ INCLUDE_ANCHOR = '#include "ps2_runtime_calls.h"\n'
 MACROS_END = "#endif // PS2_RUNTIME_MACROS_H"
 GAME_THREAD = 'ThreadNaming::SetCurrentThreadName("GameThread");\n'
 RUNTIME_INCLUDE = '#include "ps2_runtime_macros.h"\n'
+
+
+# Q8: pontos do runtime que alimentam src/verify/ghost_verify.h. (trecho original, linha acrescentada)
+VERIFY_DISPATCH = """    const uint32_t entryPc = ctx->pc;
+    targetFn(rdram, ctx, this);
+"""
+VERIFY_SCOPE = """    const uint32_t entryPc = ctx->pc;
+    ghost_verify::Scope<R5900Context> verify(rdram, m_memory.getScratchpad(), *ctx, targetPc, fallthroughPc);
+    targetFn(rdram, ctx, this);
+    verify.finish(*ctx);
+"""
+_ACCESS = [(f"{kind} PS2Runtime::{name}(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr", tail, "ghost_verify::io(vaddr);")
+           for kind, name, tail in (("uint8_t", "Load8", ""), ("uint16_t", "Load16", ""), ("uint32_t", "Load32", ""),
+                                    ("uint64_t", "Load64", ""), ("__m128i", "Load128", ""),
+                                    ("void", "Store8", ", uint8_t value"), ("void", "Store16", ", uint16_t value"),
+                                    ("void", "Store32", ", uint32_t value"), ("void", "Store64", ", uint64_t value"),
+                                    ("void", "Store128", ", __m128i value"))]
+VERIFY_HOOKS = [(head + tail + ")" + chr(10) + "{" + chr(10), line) for head, tail, line in _ACCESS] + [
+    ("void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encodedSyscallId)" + chr(10) + "{" + chr(10),
+     'ghost_verify::taint("syscall");'),
+    ("void PS2Runtime::executeVU0Microprogram(uint8_t *rdram, R5900Context *ctx, uint32_t address)" + chr(10) + "{" + chr(10),
+     'ghost_verify::taint("microprograma VU0");'),
+]
+KICK_ANCHOR = "    constexpr uint32_t D_PCR = 0x1000E020u;" + chr(10)
 
 
 def replace_exact(path: Path, old: str, new: str, expected: int = 1) -> None:
@@ -76,15 +106,27 @@ def patch_empty_dma_chain(runtime: Path) -> None:
     replace_exact(runtime / "src/lib/ps2_memory.cpp", EMPTY_CHAIN_ANCHOR, EMPTY_CHAIN_FIX)
 
 
+def patch_verify(root: Path, runtime: Path) -> None:
+    """Q8: captura de funcoes, desligada sem GHOST_VERIFY_DIR."""
+    shutil.copy2(root / "src/verify/ghost_verify.h", runtime / "include/ghost_verify.h")
+    source = runtime / "src/lib/ps2_runtime.cpp"
+    replace_exact(source, RUNTIME_INCLUDE, RUNTIME_INCLUDE + '#include "ghost_verify.h"' + chr(10))
+    replace_exact(source, VERIFY_DISPATCH, VERIFY_SCOPE)
+    for anchor, line in VERIFY_HOOKS:
+        replace_exact(source, anchor, anchor + "    " + line + chr(10))
+    replace_exact(source, KICK_ANCHOR, '    ghost_verify::taint("hardware");' + chr(10) + KICK_ANCHOR)
+
+
 def stage_lifter(root: Path) -> Path:
     source = copy_upstream(root, "lifter-src")
     library = source / "ps2xRecomp/src/lib"
-    for name in ("ghost_mmi_override.h", "ghost_vu0_override.h", "ghost_vf0.h"):
+    for name in ("ghost_mmi_override.h", "ghost_vu0_override.h", "ghost_vf0.h", "ghost_special_override.h"):
         shutil.copy2(root / "src/lifter" / name, library / name)
     generator = library / "code_generator.cpp"
-    replace_exact(generator, INCLUDE_ANCHOR, INCLUDE_ANCHOR + '#include "ghost_mmi_override.h"\n#include "ghost_vu0_override.h"\n#include "ghost_vf0.h"\n')
+    replace_exact(generator, INCLUDE_ANCHOR, INCLUDE_ANCHOR + '#include "ghost_mmi_override.h"\n#include "ghost_vu0_override.h"\n#include "ghost_vf0.h"\n#include "ghost_special_override.h"\n')
     replace_exact(generator, HOOK_ANCHOR, HOOK)
     replace_exact(generator, VU_ANCHOR, VU_HOOK)
+    replace_exact(generator, SPECIAL_ANCHOR, SPECIAL_HOOK)
     for anchor in VF0_ANCHORS:
         call = anchor.removeprefix("return ").removesuffix(";")
         replace_exact(generator, anchor, f"return ghostKeepVf0(ghostVu0Flags(inst, {call}));")

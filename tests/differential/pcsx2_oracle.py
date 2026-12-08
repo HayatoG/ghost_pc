@@ -241,9 +241,8 @@ def available() -> bool:
     return bool(os.environ.get("GHOST_PCSX2") and os.environ.get("GHOST_BIOS"))
 
 
-def run(root: Path, groups: list[tuple[int, int]], inputs: bytes, timeout: float = 300,
-        build_program=program, out_stride: int = OUT_STRIDE, extra=()) -> bytes:
-    """Executa o ELF no PCSX2 e devolve a area de saida."""
+def prepare(root: Path) -> Path:
+    """Copia o PCSX2 e a BIOS para work/pcsx2 e grava a configuracao do interpretador."""
     source, bios = Path(os.environ["GHOST_PCSX2"]), Path(os.environ["GHOST_BIOS"])
     local = root / "work/pcsx2"
     if not (local / "pcsx2-qt.exe").is_file():
@@ -258,6 +257,13 @@ def run(root: Path, groups: list[tuple[int, int]], inputs: bytes, timeout: float
     (local / "portable.ini").touch()
     (local / "inis/PCSX2.ini").write_text(
         SETTINGS.format(bios_dir=bios.parent, bios_name=bios.name, port=PINE_PORT), encoding="utf-8")
+    return local
+
+
+def run(root: Path, groups: list[tuple[int, int]], inputs: bytes, timeout: float = 300,
+        build_program=program, out_stride: int = OUT_STRIDE, extra=()) -> bytes:
+    """Executa o ELF no PCSX2 e devolve a area de saida."""
+    local = prepare(root)
     words = build_program(groups)
     image = root / "work/ee_oracle.elf"
     image.write_bytes(elf([(CODE, struct.pack(f"<{len(words)}I", *words)), (INPUT, inputs), *extra]))

@@ -21,11 +21,15 @@ class AnchorTest(unittest.TestCase):
         runtime = (upstream / "ps2xRuntime/src/lib/ps2_runtime.cpp").read_text(encoding="utf-8")
         macros = (upstream / "ps2xRuntime/include/ps2_runtime_macros.h").read_text(encoding="utf-8")
         memory = (upstream / "ps2xRuntime/src/lib/ps2_memory.cpp").read_text(encoding="utf-8")
+        runtime = (upstream / "ps2xRuntime/src/lib/ps2_runtime.cpp").read_text(encoding="utf-8")
         for text, anchor in ((generator, patch_lifter.HOOK_ANCHOR), (generator, patch_lifter.INCLUDE_ANCHOR),
                              (generator, patch_lifter.VU_ANCHOR),
                              (runtime, patch_lifter.GAME_THREAD), (runtime, patch_lifter.RUNTIME_INCLUDE),
                              (macros, patch_lifter.MACROS_END), (memory, patch_lifter.EMPTY_CHAIN_ANCHOR),
-                             *((generator, anchor) for anchor in patch_lifter.VF0_ANCHORS)):
+                             *((generator, anchor) for anchor in patch_lifter.VF0_ANCHORS),
+                             *((runtime, anchor) for anchor, _ in patch_lifter.VERIFY_HOOKS),
+                             (runtime, patch_lifter.VERIFY_DISPATCH), (runtime, patch_lifter.KICK_ANCHOR),
+                             (generator, patch_lifter.SPECIAL_ANCHOR)):
             self.assertEqual(text.count(anchor), 1, anchor)
 
 

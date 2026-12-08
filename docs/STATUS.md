@@ -68,6 +68,14 @@ Não coberto: `LQC2/QMTC2` com `vf0`, inteiros VI, transferências, `LQI/SQI`, `
 Funções inteiras pelo gerador do lifter: desvios condicionais e *likely*, `BC1x`, `J`, laços para trás, `JR $ra`, delay slot que altera operando do desvio ou `$ra`. Uma codificação errada no próprio teste foi acusada (128 divergências), o que mostra que ele enxerga o fluxo.
 Não coberto: `JAL/JALR/B..AL`, `JR` indireto, `BC0x/BC2x`, saída no meio de um laço pedida pelo escalonador.
 
+### Metade alta dos registradores (118 codificações, 3540 vetores, PCSX2 interpretador): **0 divergências**
+`MOVZ/MOVN` copiavam 128 bits; no R5900 copiam 64 (`src/lifter/ghost_special_override.h`). Achado pelo Q8. Digest `86eb2309…`.
+
+### Funções reais do jogo (Q8, `make.py verify`): **395 reexecutadas, 0 divergentes**
+Estado de entrada capturado no port, código original reexecutado no PCSX2; compara registradores e toda a RAM acima de `0x00100000` + scratchpad.
+Só o caminho boot → menu de idioma (90 s, pedidas até 2000). Descartadas: 72 por stub do HLE, 41 hardware, 21 não voltaram ao chamador, 14 troca de thread, 12 syscall (tentativas, não funções distintas).
+Não coberto: funções descartadas, memória do kernel, `$k0/$k1`, bits do FCR31 além da condição, ordem entre threads.
+
 ## Build (08/12/2026)
 MSVC 2022, 1434 unidades, 0 com `/fp:fast`, 1373 com `/fp:strict`; link concluído (137 MB). Sem LTCG (o `link.exe` estoura a pilha com `/GL`).
 A thread do jogo trunca (`src/ee/ghost_fp_mode.h`, Q6b): FPU na faixa normal sem diferença de 1 ULP; restam 14 casos de sinal de zero (`MAX`, `MIN`, `SQRT(-0)`).
