@@ -23,12 +23,17 @@ Ghidra 12.1.4 + ghidra-emotionengine-reloaded 2.1.39, projeto novo; exportador d
 | Marco | Estado |
 |---|---|
 | M0 | em andamento: hashes, ignore, lifter fixado e `make.py check` prontos; **falta o oráculo** |
-| M1 | parcial: cobertura de funções ok; **conformidade de instruções não medida** |
+| M1 | parcial: cobertura de funções ok; ULA inteira de 32 bits conferida; resto **não medido** |
 | M2–M5 | não iniciados |
+
+## Conformidade (`make.py diff`, 08/12/2026)
+C++ do lifter compilado com `/fp:strict` x Unicorn 2.1.2 MIPS32: 82 codificações, 26 109 vetores, **0 divergências**. Sensibilidade conferida: referência trocada de `addu` para `subu` acusa 299.
+**Não coberto:** operações `d*`, operandos de 64 bits, loads/stores, desvios, MULT com `rd`, `*1`, divisão por zero, `INT_MIN/-1`, estouro, FPU, MMI, VU0, VU1.
 
 ## Desconhecidos abertos
 - U2: alvos reais dos 4546 saltos indiretos (só aparecem em execução).
 - U3: 53 stubs do TOML são classificados por nome; sem prova de equivalência.
+- U4: referência para 64 bits (o modo MIPS64 do Unicorn 2.1.2 neste host levanta exceção 12 em qualquer instrução).
 - U1: qual referência independente cobre as instruções específicas do R5900 (MMI, FPU não-IEEE) e as VUs.
 
 ## Item atual

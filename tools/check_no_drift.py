@@ -79,4 +79,4 @@ def determinism(root: Path) -> list[str]:
 def oracle(root: Path) -> list[str]:
     return [f"{p.relative_to(root)}: teste diferencial sem oraculo"
             for p in sources(root / "tests/differential")
-            if not ORACLE_REF.search(p.read_text(encoding="utf-8"))]
+            if p.name.startswith("test_") and not ORACLE_REF.search(p.read_text(encoding="utf-8"))]

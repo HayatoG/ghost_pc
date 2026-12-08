@@ -12,6 +12,10 @@ Nada do jogo é versionado. É preciso o seu dump original (Europa, `SLES_530.20
 
 ```
 python -I tools/make.py setup --source <caminho da ISO>   # valida o dump e fixa o PS2Recomp
+python -I tools/make.py lifter                             # compila o recompilador
+python -I tools/make.py inventory                          # funções (GHIDRA_INSTALL_DIR)
+python -I tools/make.py gen                                # levanta para generated/
+python -I tools/make.py diff                               # oráculo diferencial
 python -I tools/make.py check                              # gates
 ```
 

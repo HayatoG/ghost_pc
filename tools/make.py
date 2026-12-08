@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Comando unico do projeto: python -I tools/make.py <setup|lifter|inventory|gen|check> [--source <iso>]
+"""Comando unico do projeto: python -I tools/make.py <setup|lifter|inventory|gen|diff|check> [--source <iso>]
 
 setup  clona/fixa o PS2Recomp e valida o dump
 lifter compila o analisador e o recompilador em build/lifter
 inventory analisa o ELF do zero (precisa de GHIDRA_INSTALL_DIR) e mede a cobertura de .text
 gen    levanta o ELF para generated/ duas vezes e compara
+diff   oraculo diferencial (saida 0 completo, 1 divergencia, 2 com lacunas)
 check  testes + gates estaticos + dump (se informado)
 Saida: 0 sem falhas (SKIP = nao verificado), 1 com falha. Log em logs/.
 """
@@ -89,7 +90,7 @@ def unit_tests() -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("target", choices=["setup", "lifter", "inventory", "gen", "check"])
+    parser.add_argument("target", choices=["setup", "lifter", "inventory", "gen", "diff", "check"])
     parser.add_argument("--source", help="ISO original do jogo")
     args = parser.parse_args()
     (ROOT / "logs").mkdir(exist_ok=True)
@@ -99,6 +100,13 @@ def main() -> int:
                             ROOT / f"logs/make_{args.target}_{stamp}.log", encoding="utf-8")])
     if args.target == "lifter":
         return 1 if build_lifter() else 0
+    if args.target == "diff":
+        python = ROOT / "work/venv/Scripts/python.exe"
+        if not python.is_file():
+            subprocess.run([sys.executable, "-m", "venv", str(ROOT / "work/venv")], check=True)
+            subprocess.run([str(python), "-m", "pip", "install", "-q", "-r",
+                            str(ROOT / "tests/differential/requirements.txt")], check=True)
+        return subprocess.run([str(python), "-I", str(ROOT / "tests/differential/test_ee_integer.py")]).returncode
     if args.target == "gen":
         first = generate.lift(ROOT, ROOT / f"logs/gen_{stamp}_1.log")
         second = generate.lift(ROOT, ROOT / f"logs/gen_{stamp}_2.log")
