@@ -38,12 +38,13 @@ def bind_sdk(root: Path, config: str) -> str:
         subprocess.run([str(analyzer), str(root / "work" / serial), str(report)], check=True, cwd=root / "work/recomp",
                        stdin=subprocess.DEVNULL, timeout=1800, stdout=stream, stderr=subprocess.STDOUT)
     lock = json.loads((root / "docs/lifter.lock.json").read_text(encoding="utf-8"))
-    extra = sdk_stubs.select(
-        report.read_text(encoding="utf-8", errors="replace"),
-        sdk_stubs.runtime_calls((root / lock["path"] / "ps2xRuntime/include/ps2_call_list.h").read_text(encoding="utf-8")),
-        sdk_stubs.function_starts((root / "work/recomp/functions.csv").read_text(encoding="utf-8")),
-        sdk_stubs.taken_addresses(config))
-    logging.getLogger("make").info("stubs do SDK ligados pelo analisador: %d", len(extra))
+    implemented = sdk_stubs.runtime_calls(
+        (root / lock["path"] / "ps2xRuntime/include/ps2_call_list.h").read_text(encoding="utf-8"))
+    starts = sdk_stubs.function_starts((root / "work/recomp/functions.csv").read_text(encoding="utf-8"))
+    taken = sdk_stubs.taken_addresses(config)
+    extra = sdk_stubs.select(report.read_text(encoding="utf-8", errors="replace"), implemented, starts, taken)
+    extra += sdk_stubs.manual(implemented, starts, taken)
+    logging.getLogger("make").info("stubs do SDK ligados (analisador e manuais): %d", len(extra))
     return sdk_stubs.merge(config, extra)
 
 

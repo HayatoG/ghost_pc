@@ -13,6 +13,15 @@ import tomllib
 BOUNDARY = re.compile(r"^(i?sce(Sif|Cd|Pad|Mc|Sd|Fs)[A-Z0-9]\w*|sce(Open|Close|Lseek|Read|Write|Ioctl))$")
 
 
+# Funcoes que o analisador nao reconhece, identificadas a' mao no binario fixado por sha256. Cada uma com a
+# evidencia; sem ela nao entra.
+MANUAL = [
+    # involucro que chama o _sceSifLoadModule reconhecido (0x002D6A58) com fno=0 e um modres local: e' o
+    # sceSifLoadModule(caminho, tamanho, argumentos) publico. Sem ele o jogo espera o LOADFILE da BIOS.
+    "sceSifLoadModule@0x002D6C80",
+]
+
+
 def runtime_calls(call_list: str) -> set[str]:
     return set(re.findall(r"\bX\((\w+)\)", call_list))
 
@@ -27,6 +36,15 @@ def select(analyzer_toml: str, implemented: set[str], starts: set[int], taken: s
     return [f"{name}@{address}" for name, address in found
             if BOUNDARY.match(name) and name in implemented and names[name] == 1
             and int(address, 16) in starts and int(address, 16) not in taken]
+
+
+def manual(implemented: set[str], starts: set[int], taken: set[int]) -> list[str]:
+    """As entradas de MANUAL, conferidas: o runtime tem o nome, o endereco inicia funcao e esta' livre."""
+    for entry in MANUAL:
+        name, address = entry.split("@")
+        if name not in implemented or int(address, 16) not in starts or int(address, 16) in taken:
+            raise ValueError(f"stub manual invalido para este inventario: {entry}")
+    return list(MANUAL)
 
 
 def merge(config: str, extra: list[str]) -> str:

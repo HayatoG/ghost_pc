@@ -70,7 +70,8 @@ O link usa `/FORCE:MULTIPLE` (do projeto original): símbolos duplicados não fa
 Primeiro executável (sem correções), 20–30 s: o ELF carrega e executa; 0 alvos ausentes e 0 syscalls desconhecidas no log; **nenhum quadro**.
 Parava em `sceSifInitRpc` (`0x002D1588`), esperando o IOP, porque o SDK não estava identificado.
 O analisador do próprio PS2Recomp reconhece o SDK por assinatura; ligamos só a fronteira com IOP/periféricos (115 funções, `tools/sdk_stubs.py`).
-Relevantado: digest `821eb0a3…`, duas execuções iguais. Novo boot depende do build.
+Boot seguinte (30 s): `sceSifInitRpc` passa; parava em `0x002D6340`, esperando o `LOADFILE` da BIOS.
+`sceSifLoadModule` ligado à mão (`0x002D6C80`, evidência em `tools/sdk_stubs.py`): 116 funções. Relevantado: digest `d316b368…`, duas execuções iguais.
 
 ## Desconhecidos abertos
 - U2: alvos reais dos 4546 saltos indiretos (só aparecem em execução).
