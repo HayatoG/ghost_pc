@@ -3,7 +3,7 @@
 Proposta do agente sob o `/goal` do dono (08/12/2026); o dono pode reordenar. Cada item fecha por um gate.
 
 - [x] Q0. M0 sem oráculo: branch, manifesto, lifter fixado, `make.py check`. **Gate:** `setup` + `check` com 0 falhas contra a ISO.
-- [ ] Q1. Compilar as ferramentas do lifter original (analisador e recompilador, sem runtime). **Gate:** binários gerados, log guardado.
+- [x] Q1. Compilar as ferramentas do lifter original (analisador e recompilador, sem runtime). **Gate:** binários gerados, log guardado.
 - [ ] Q2. Inventário de funções do ELF, do zero. **Gate:** contagem e bytes de `.text` cobertos/não cobertos medidos.
 - [ ] Q3. `make.py gen`: levantar o ELF para `generated/`. **Gate:** relatório de funções levantadas e instruções não suportadas; duas execuções idênticas.
 - [ ] Q4. Oráculo de instrução (inteiros MIPS III) contra referência independente. **Gate:** vetores com bordas, divergências contadas.

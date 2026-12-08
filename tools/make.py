@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Comando unico do projeto: python -I tools/make.py <setup|lifter|check> [--source <iso>]
+
+setup  clona/fixa o PS2Recomp e valida o dump
+lifter compila o analisador e o recompilador em build/lifter
+check  testes + gates estaticos + dump (se informado)
+Saida: 0 sem falhas (SKIP = nao verificado), 1 com falha. Log em logs/.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import check_no_drift  # noqa: E402
+import dump  # noqa: E402
+
+log = logging.getLogger("make")
+
+
+def find_source(argument: str | None) -> Path | None:
+    """--source > GHOST_ISO > source.local (ignorado pelo git)."""
+    local = ROOT / "source.local"
+    value = argument or os.environ.get("GHOST_ISO")
+    if not value and local.is_file():
+        value = local.read_text(encoding="utf-8").strip()
+    return Path(value) if value else None
+
+
+def fetch_lifter() -> None:
+    lock = json.loads((ROOT / "docs/lifter.lock.json").read_text(encoding="utf-8"))
+    path = ROOT / lock["path"]
+    if not (path / ".git").exists():
+        subprocess.run(["git", "clone", lock["url"], str(path)], check=True)
+    subprocess.run(["git", "-C", str(path), "checkout", "--detach", lock["commit"]], check=True)
+
+
+def build_lifter() -> int:
+    """Compila so as ferramentas do lifter (analisador e recompilador), fora de third_party/."""
+    vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
+    install = Path(subprocess.run(
+        [str(vswhere), "-latest", "-products", "*", "-property", "installationPath"],
+        check=True, capture_output=True, text=True).stdout.strip())
+    vcvars = install / "VC/Auxiliary/Build/vcvars64.bat"
+    cmake = install / "Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"
+    lock = json.loads((ROOT / "docs/lifter.lock.json").read_text(encoding="utf-8"))
+    out = ROOT / "build/lifter"
+    out.mkdir(parents=True, exist_ok=True)
+    script = out / "build.bat"
+    commands = [
+        "@echo off",
+        f'call "{vcvars}" || exit /b 1',
+        f'"{cmake}" -S "{ROOT / lock["path"]}" -B "{out}" -G Ninja -DCMAKE_BUILD_TYPE=Release '
+        "-DPS2X_BUILD_RUNTIME=OFF -DPS2X_BUILD_TEST=OFF -DPS2X_BUILD_STUDIO=OFF || exit /b 1",
+        f'"{cmake}" --build "{out}" --target ps2_recomp ps2_analyzer || exit /b 1',
+    ]
+    script.write_text("\n".join(commands) + "\n", encoding="utf-8")
+    log_path = ROOT / "logs/build_lifter.log"
+    with log_path.open("w", encoding="utf-8") as stream:
+        code = subprocess.run(["cmd", "/c", str(script)], stdout=stream, stderr=subprocess.STDOUT).returncode
+    log.info("build do lifter: codigo %d, log em %s", code, log_path)
+    return code
+
+
+def verify_dump(source: Path) -> list[str]:
+    if not source.is_file():
+        return [f"dump nao encontrado: {source}"]
+    manifest = json.loads((ROOT / "docs/binary-manifest.json").read_text(encoding="utf-8"))
+    return dump.verify(source, manifest)
+
+
+def unit_tests() -> list[str]:
+    done = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests/unit"],
+                          cwd=ROOT, capture_output=True, text=True)
+    log.info("%s", done.stderr.strip())
+    return ["testes unitarios falharam"] if done.returncode else []
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("target", choices=["setup", "lifter", "check"])
+    parser.add_argument("--source", help="ISO original do jogo")
+    args = parser.parse_args()
+    (ROOT / "logs").mkdir(exist_ok=True)
+    stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
+                        handlers=[logging.StreamHandler(), logging.FileHandler(
+                            ROOT / f"logs/make_{args.target}_{stamp}.log", encoding="utf-8")])
+    if args.target == "lifter":
+        return 1 if build_lifter() else 0
+    source = find_source(args.source)
+    if args.target == "setup":
+        if not source:
+            log.error("informe o dump: --source <iso>")
+            return 1
+        fetch_lifter()
+        (ROOT / "source.local").write_text(f"{source.resolve()}\n", encoding="utf-8")
+
+    has_tests = bool(check_no_drift.sources(ROOT / "tests/differential"))
+    gates = [
+        ("tests", unit_tests),
+        ("tracked", lambda: check_no_drift.tracked(ROOT)),
+        ("lifter", lambda: check_no_drift.lifter(ROOT)),
+        ("status", lambda: check_no_drift.status_size(ROOT)),
+        ("determinism", lambda: check_no_drift.determinism(ROOT)),
+        ("oracle", (lambda: check_no_drift.oracle(ROOT)) if has_tests else None),
+        ("dump", (lambda: verify_dump(source)) if source else None),
+    ]
+    failed = 0
+    for name, run in gates:
+        if run is None:
+            log.warning("SKIP %s: nada para verificar", name)
+            continue
+        errors = run()
+        failed += bool(errors)
+        for error in errors:
+            log.error("FAIL %s: %s", name, error)
+        if not errors:
+            log.info("OK   %s", name)
+    log.info("resultado: %d falha(s)", failed)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
