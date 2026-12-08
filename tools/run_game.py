@@ -44,20 +44,36 @@ def summarize(text: str) -> dict:
     }
 
 
+def stop(process: subprocess.Popen) -> bool:
+    """Pede o fechamento da janela (o runtime entao descarrega o stdout em buffer); mata se nao atender.
+    Devolve True se o processo saiu sozinho."""
+    subprocess.run(["taskkill", "/PID", str(process.pid)], capture_output=True)
+    try:
+        process.wait(timeout=10)
+        return True
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        return False
+
+
+def launch(exe: Path, disc: Path, serial: str, seconds: float, log_path: Path) -> dict:
+    with log_path.open("wb") as stream:
+        process = subprocess.Popen([str(exe), str(disc / serial)], cwd=disc,
+                                   stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
+        try:
+            state = {"exit_code": process.wait(timeout=seconds), "running_at_deadline": False}
+        except subprocess.TimeoutExpired:
+            closed = stop(process)
+            state = {"exit_code": process.returncode, "running_at_deadline": True, "closed_cleanly": closed}
+    return {**state, **summarize(log_path.read_text(encoding="utf-8", errors="replace"))}
+
+
 def run(root: Path, source: Path, manifest: dict, seconds: float, log_path: Path) -> dict:
     exe = root / "build/runtime/ps2xRuntime/ps2EntryRunner.exe"
     if not exe.is_file():
         raise RuntimeError("executavel ausente: rode `make.py build`")
     disc = root / "work/disc"
     extracted = extract_disc(source, manifest, disc)
-    with log_path.open("wb") as stream:
-        process = subprocess.Popen([str(exe), str(disc / manifest["serial"])], cwd=disc,
-                                   stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
-        try:
-            code = process.wait(timeout=seconds)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-            code = None  # ainda rodava quando o tempo acabou
-    report = summarize(log_path.read_text(encoding="utf-8", errors="replace"))
-    return {"extracted_files": extracted, "seconds": seconds, "exit_code": code, **report}
+    report = launch(exe, disc, manifest["serial"], seconds, log_path)
+    return {"extracted_files": extracted, "seconds": seconds, **report}

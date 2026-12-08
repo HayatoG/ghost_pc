@@ -50,16 +50,22 @@ Restantes na faixa normal com truncamento: `MAX/MIN` entre `+0` e `-0` (2) e `SQ
 
 ### MMI (126 codificações, 12 600 vetores, PCSX2 interpretador)
 Lifter original: **34 instruções divergiam** (7 usadas pelo jogo). Com `src/ee/ghost_mmi.h` (Q5b): **2 divergem**, `PMADDW` e `PMSUBW`, nenhuma no `.text` do jogo.
-Relevantado em 08/12/2026: 42 350 arquivos, digest `84e5fdb6…`, duas execuções iguais.
+Relevantado em 08/12/2026: 42 350 arquivos, duas execuções iguais.
 
 ## Build (08/12/2026)
 MSVC 2022, 1434 unidades, 0 com `/fp:fast`, 1373 com `/fp:strict`; link concluído (137 MB). Sem LTCG (o `link.exe` estoura a pilha com `/GL`).
 A thread do jogo trunca (`src/ee/ghost_fp_mode.h`, Q6b): FPU na faixa normal sem diferença de 1 ULP; restam 14 casos de sinal de zero (`MAX`, `MIN`, `SQRT(-0)`).
 O link usa `/FORCE:MULTIPLE` (do projeto original): símbolos duplicados não falham.
 
+## Boot (Q7, em andamento)
+Primeiro executável (sem correções), 20–30 s: o ELF carrega e executa; 0 alvos ausentes e 0 syscalls desconhecidas no log; **nenhum quadro**.
+Parava em `sceSifInitRpc` (`0x002D1588`), esperando o IOP, porque o SDK não estava identificado.
+O analisador do próprio PS2Recomp reconhece o SDK por assinatura; ligamos só a fronteira com IOP/periféricos (115 funções, `tools/sdk_stubs.py`).
+Relevantado: digest `821eb0a3…`, duas execuções iguais. Novo boot depende do build.
+
 ## Desconhecidos abertos
 - U2: alvos reais dos 4546 saltos indiretos (só aparecem em execução).
-- U3: 53 stubs do TOML são classificados por nome; sem prova de equivalência.
+- U3: stubs (53 de syscall por nome do exportador + 115 do SDK por assinatura) substituem código do jogo pelo HLE do runtime; sem prova de equivalência.
 - U5: o PCSX2 para em `SUB` com `rt = 0x80000000` mesmo sem estouro matemático; comportamento no PS2 não verificado.
 - U1: quanto o PCSX2 reproduz o FPU não-IEEE e as VUs do R5900 (sem PS2 real para conferir).
 
