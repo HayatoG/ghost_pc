@@ -23,7 +23,7 @@ Ghidra 12.1.4 + ghidra-emotionengine-reloaded 2.1.39, projeto novo; exportador d
 | Marco | Estado |
 |---|---|
 | M0 | em andamento: hashes, ignore, lifter fixado e `make.py check` prontos; **falta o oráculo** |
-| M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; FPU conferida na faixa normal salvo sinal de zero; MMI conferida salvo `PMADDW/PMSUBW`; VU0 conferido na faixa normal, sem flags MAC; desvios e VU1 **não medidos** |
+| M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; FPU conferida na faixa normal salvo sinal de zero; MMI conferida salvo `PMADDW/PMSUBW`; VU0 conferido na faixa normal, com flags MAC; desvios e VU1 **não medidos** |
 | M2–M5 | não iniciados |
 
 ## Conformidade (`make.py diff`, 08/12/2026)
@@ -58,7 +58,8 @@ Relevantado em 08/12/2026: 42 350 arquivos, duas execuções iguais.
 | Lifter original | 505 | 2046 |
 | Com `src/ee/ghost_vu0.h` (`VDIV`, `VSQRT`, `VRSQRT`, `VCLIP`) | 5 | 1929 |
 
-Restam: sinal de zero em `MAX/MIN` (3) e 1 ULP em `VRSQRT` (2). **Flags MAC não são calculadas** pelo lifter (10 336 vetores diferem) e o jogo as lê: item Q7b.
+Restam: sinal de zero em `MAX/MIN` (3) e 1 ULP em `VRSQRT` (2). Flags MAC/status (Q7b): o lifter não as calculava (mais de 10 mil vetores diferiam); agora em `ghost_vu0::flags`. Faixa normal: **0** diferenças em MAC e status (Z S U O e sticky) nas FMAC; especiais: 57.
+`OPMULA/OPMSUB` preservam os bits de `w` da MAC anterior (comportamento observado no PCSX2). 13 902 chamadas no código do jogo; digest `b476c998…`; boot de 60 s com captura idêntica byte a byte à anterior.
 `VF00` constante (Q5c): o lifter o gravava (163 escritas no código do jogo); corrigido em `src/lifter/ghost_vf0.h`. Com 4 casos de destino `vf0` (118 codificações, 14 160 vetores): `vf0` alterado em 0; sem a correção o teste acusa os 4. Faixa normal e especiais iguais (5 e 1929).
 Relevantado: digest `838dd22b…`, duas execuções iguais; build e boot seguintes mostram o mesmo menu.
 Não coberto: `LQC2/QMTC2` com `vf0`, inteiros VI, transferências, `LQI/SQI`, `VCALLMS`, registrador R.

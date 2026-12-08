@@ -1,5 +1,5 @@
 // Executa o C++ levantado de COP2 (VU0 macro): entrada "caso" + 18 palavras de 32 bits (vf1 vf2 vf3 ACC,
-// q, i), saida vf3, ACC, q, MAC, clip, vf0. Roda no modo de ponto flutuante do runtime.
+// q, i), saida vf3, ACC, q, MAC, clip, status, vf0. Roda no modo de ponto flutuante do runtime.
 #include "ps2_runtime_macros.h"
 #include "../../src/ee/ghost_fp_mode.h"
 #include <bit>
@@ -40,11 +40,14 @@ int main()
         ctx->vu0_mac_flags = 0;
         ctx->vu0_clip_flags = 0;
         ctx->vu0_status = 0;
+        // O programa de referencia carrega o ACC com um VMULA, que deixa as flags do ACC na MAC.
+        ghost_vu0::flags(ctx.get(), ctx->vu0_acc, 0xF);
+        ctx->vu0_status = 0;
         kOps[index](nullptr, ctx.get(), nullptr);
         print(ctx->vu0_vf[3]);
         print(ctx->vu0_acc);
-        std::printf("%x %x %x ", std::bit_cast<unsigned>(ctx->vu0_q), ctx->vu0_mac_flags & 0xFFFFu,
-                    ctx->vu0_clip_flags & 0xFFFFFFu);
+        std::printf("%x %x %x %x ", std::bit_cast<unsigned>(ctx->vu0_q), ctx->vu0_mac_flags & 0xFFFFu,
+                    ctx->vu0_clip_flags & 0xFFFFFFu, static_cast<unsigned>(ctx->vu0_status));
         print(ctx->vu0_vf[0]);
         std::putchar('\n');
     }

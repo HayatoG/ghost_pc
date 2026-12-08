@@ -2,7 +2,7 @@
 """Oraculo do VU0 em modo macro (COP2): C++ levantado x PCSX2 interpretador.
 
 Mesmas classes da FPU: "normal" (operandos e resultado esperado normais ou zero, sem saturacao) e "special".
-Compara vf destino, ACC, Q e flags de clip; as flags MAC sao contadas a parte.
+Compara vf destino, ACC, Q e flags de clip; nas operacoes FMAC compara tambem MAC e status (Z S U O e sticky).
 NAO COBERTO: inteiros VI, transferencias, LQI/SQI, VCALLMS, registrador R. Saida 0/1/2 como os demais.
 """
 from __future__ import annotations
@@ -58,6 +58,14 @@ def instructions() -> list[tuple[str, int]]:
     return out
 
 
+def is_fmac(word: int) -> bool:
+    """Operacoes que escrevem as flags MAC, segundo o manual da VU (decodificadas aqui, a parte do C++)."""
+    funct = word & 0x3F
+    if funct >= 0x3C:
+        funct = ((word >> 6) & 0x1F) << 2 | (word & 3)
+    return funct <= 0x0F or 0x18 <= funct <= 0x1C or funct == 0x1E or 0x20 <= funct <= 0x2A or 0x2C <= funct <= 0x2E
+
+
 def vectors(seed: int) -> list[list[int]]:
     """18 palavras: vf1, vf2, vf3, ACC, q, i."""
     edges = [0, 0x80000000, 0x3F800000, 0xBF800000, 0x40000000, 0x40490FDB, 0x3DCCCCCD, 0x00800000,
@@ -90,14 +98,15 @@ def main() -> int:
     expected = list(struct.iter_unpack("<12I", out))
     # VF00 e' constante na arquitetura: (0, 0, 0, 1.0)
     vf0_changed = sorted({cases[index][0] for (index, _), line in zip(rows, got, strict=True)
-                          if line[11:15] != [0, 0, 0, 0x3F800000]})
+                          if line[12:16] != [0, 0, 0, 0x3F800000]})
     report: dict[str, dict] = {}
     for (index, values), actual, record in zip(rows, got, expected, strict=True):
         name = cases[index][0]
         vf, acc = actual[0:4], [0 if lane & 0x7F800000 == 0 else lane for lane in actual[4:8]]
         mine = vf + acc + [actual[8], actual[10]]
         wanted = list(record[0:8]) + [record[8], record[10]]
-        entry = report.setdefault(name, {"normal": 0, "normal_1ulp": 0, "special": 0, "mac_only": 0})
+        entry = report.setdefault(name, {"normal": 0, "normal_1ulp": 0, "special": 0,
+                                          "flags_normal": 0, "flags_special": 0})
         if mine != wanted:
             raw_operands = name.startswith(("vitof", "vmove", "vmr32"))
             operands = [] if raw_operands else values[0:8] + values[12:18]
@@ -108,16 +117,22 @@ def main() -> int:
             entry.setdefault("first_" + kind, {"in": [f"{v:08x}" for v in values],
                                                "lifted_vf_acc_q_clip": [f"{v:08x}" for v in mine],
                                                "oracle_vf_acc_q_clip": [f"{v:08x}" for v in wanted]})
-        elif actual[9] != record[9]:
-            entry["mac_only"] += 1
-    totals = {key: sum(e[key] for e in report.values()) for key in ("normal", "normal_1ulp", "special", "mac_only")}
+        elif is_fmac(cases[index][1]) and (actual[9], actual[11] & 0x3CF) != (record[9], record[11] & 0x3CF):
+            operands = values[0:8] + values[12:18]
+            kind = "flags_special" if any(map(special, operands + wanted[:9])) else "flags_normal"
+            entry[kind] += 1
+            entry.setdefault("first_" + kind, {"in": [f"{v:08x}" for v in values], "out": [f"{v:08x}" for v in wanted],
+                                               "lifted_mac_status": [f"{actual[9]:04x}", f"{actual[11]:03x}"],
+                                               "oracle_mac_status": [f"{record[9]:04x}", f"{record[11]:03x}"]})
+    totals = {key: sum(e[key] for e in report.values()) for key in ("normal", "normal_1ulp", "special",
+                                                              "flags_normal", "flags_special")}
     full = {"oracle": "PCSX2 interpretador", "encodings": len(cases), "vectors": len(rows), "totals": totals,
             "by_instruction": report}
     (ROOT / "logs/differential_ee_vu0.json").write_text(json.dumps(full, indent=2), encoding="utf-8")
     print(f"encodings={len(cases)} vetores={len(rows)} totais={totals}")
     print("vf0 alterado por:", vf0_changed)
     print("divergem na faixa normal:", {n: (e["normal"], e["normal_1ulp"]) for n, e in report.items() if e["normal"]})
-    return 1 if vf0_changed or totals["normal"] or totals["special"] else 2
+    return 1 if vf0_changed or totals["normal"] or totals["special"] or totals["flags_normal"] or totals["flags_special"] else 2
 
 
 if __name__ == "__main__":

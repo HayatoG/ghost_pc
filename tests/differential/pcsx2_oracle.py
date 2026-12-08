@@ -184,7 +184,7 @@ def vu_program(groups: list[tuple[int, int]]) -> list[int]:
                  vu_special(0x2A, 0xF, 5, 4), nop, nop, nop,              # vmula ACC = vf4 * 1
                  _i(lqc2, s0, 3, 32),
                  _i(0x23, s0, t0, 64), transfer(6, t0, 22), _i(0x23, s0, t0, 68), transfer(6, t0, 21),
-                 transfer(6, 0, 18), nop, nop, nop,
+                 transfer(6, 0, 18), transfer(6, 0, 16), nop, nop, nop,
                  word, vu_special(0x3B, 0, 0, 0), nop, nop, nop, nop,     # vwaitq
                  _i(sqc2, s1, 3, 0),
                  transfer(2, t0, 22), _i(0x2B, s1, t0, 32), transfer(2, t0, 17), _i(0x2B, s1, t0, 36),

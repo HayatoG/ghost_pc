@@ -87,6 +87,6 @@ def stage_lifter(root: Path) -> Path:
     replace_exact(generator, VU_ANCHOR, VU_HOOK)
     for anchor in VF0_ANCHORS:
         call = anchor.removeprefix("return ").removesuffix(";")
-        replace_exact(generator, anchor, f"return ghostKeepVf0({call});")
+        replace_exact(generator, anchor, f"return ghostKeepVf0(ghostVu0Flags(inst, {call}));")
     patch_runtime(root, source / "ps2xRuntime")
     return source
