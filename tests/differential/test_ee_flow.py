@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pcsx2_oracle  # noqa: E402
 from test_ee_integer import OUT, ROOT, build  # noqa: E402
 
+load_oracle = pcsx2_oracle.run
 BASE, SPACING = 0x00200000, 0x100  # o mesmo endereco no lifter e no PCSX2 (J e' absoluto)
 V0, A0, A1, RA = 2, 4, 5, 31
 JR_RA, NOP = 0x03E00008, 0
@@ -114,7 +115,7 @@ def main() -> int:
         struct.pack_into(f"<{len(words)}I", image, index * SPACING, *words)
     groups = [(BASE + index * SPACING, len(vectors(kind, index))) for index, (_, kind, _) in enumerate(flows)]
     inputs = b"".join(struct.pack("<3Q", *row) for _, row in rows)
-    out = pcsx2_oracle.run(ROOT, groups, inputs, build_program=flow_program, out_stride=24,
+    out = load_oracle(ROOT, groups, inputs, build_program=flow_program, out_stride=24,
                            extra=[(BASE, bytes(image))])
     report: dict[str, dict] = {}
     for (index, row), actual, expected in zip(rows, got, struct.iter_unpack("<3Q", out), strict=True):
