@@ -23,7 +23,7 @@ Ghidra 12.1.4 + ghidra-emotionengine-reloaded 2.1.39, projeto novo; exportador d
 | Marco | Estado |
 |---|---|
 | M0 | em andamento: hashes, ignore, lifter fixado e `make.py check` prontos; **falta o oráculo** |
-| M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; FPU conferida na faixa normal salvo sinal de zero; MMI conferida salvo `PMADDW/PMSUBW`; desvios e VU **não medidos** |
+| M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; FPU conferida na faixa normal salvo sinal de zero; MMI conferida salvo `PMADDW/PMSUBW`; VU0 conferido na faixa normal, sem flags MAC; desvios e VU1 **não medidos** |
 | M2–M5 | não iniciados |
 
 ## Conformidade (`make.py diff`, 08/12/2026)
@@ -37,7 +37,7 @@ C++ do lifter compilado com `/fp:strict`. Todos com **0 divergências**:
 | Memória até 64 bits (`LD/SD/LDL/LDR/SDL/SDR/LWU`) | PCSX2 2.8.2 interpretador | 216 | 5 400 |
 
 Sensibilidade conferida com erro injetado (Unicorn: 299 acusados; PCSX2: 288). O PCSX2 é emulador, não hardware.
-**Não coberto:** desvios e saltos, `LQ/SQ`, parte alta de 128 bits, estouro de `ADD/SUB/ADDI`, MULT com `rd`, `*1`, endereços especiais, VU0, VU1.
+**Não coberto:** desvios e saltos, `LQ/SQ`, parte alta de 128 bits, estouro de `ADD/SUB/ADDI`, MULT com `rd`, `*1`, endereços especiais, VU1.
 
 ### FPU (24 codificações, 15 744 vetores, PCSX2 interpretador): **com divergências**
 | C++ levantado rodando com | Faixa normal | das quais 1 ULP | Especiais* | Só flags do FCR31 |
@@ -51,6 +51,15 @@ Restantes na faixa normal com truncamento: `MAX/MIN` entre `+0` e `-0` (2) e `SQ
 ### MMI (126 codificações, 12 600 vetores, PCSX2 interpretador)
 Lifter original: **34 instruções divergiam** (7 usadas pelo jogo). Com `src/ee/ghost_mmi.h` (Q5b): **2 divergem**, `PMADDW` e `PMSUBW`, nenhuma no `.text` do jogo.
 Relevantado em 08/12/2026: 42 350 arquivos, duas execuções iguais.
+
+### VU0 macro (114 codificações, 13 680 vetores, PCSX2 interpretador)
+| | Faixa normal | Especiais |
+|---|---:|---:|
+| Lifter original | 505 | 2046 |
+| Com `src/ee/ghost_vu0.h` (`VDIV`, `VSQRT`, `VRSQRT`, `VCLIP`) | 5 | 1929 |
+
+Restam: sinal de zero em `MAX/MIN` (3) e 1 ULP em `VRSQRT` (2). **Flags MAC não são calculadas** pelo lifter (10 336 vetores diferem) e o jogo as lê: item Q7b.
+Não coberto: inteiros VI, transferências, `LQI/SQI`, `VCALLMS`, registrador R.
 
 ## Build (08/12/2026)
 MSVC 2022, 1434 unidades, 0 com `/fp:fast`, 1373 com `/fp:strict`; link concluído (137 MB). Sem LTCG (o `link.exe` estoura a pilha com `/GL`).

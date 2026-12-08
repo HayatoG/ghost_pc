@@ -152,6 +152,50 @@ def mmi_program(groups: list[tuple[int, int]]) -> list[int]:
     return code + _epilogue()
 
 
+VU_IN_STRIDE, VU_OUT_STRIDE = 80, 48  # vf1 vf2 vf3 ACC (128) q i  ->  vf3 ACC (128) q mac clip status
+
+
+def vu_special(index: int, dest: int, ft: int, fs: int) -> int:
+    """Palavra COP2 do grupo estendido (special2): indice de 7 bits repartido entre fd e funct."""
+    return (0x12 << 26) | (1 << 25) | (dest << 21) | (ft << 16) | (fs << 11) | ((index >> 2) << 6) | 0x3C | (index & 3)
+
+
+def vu_upper(funct: int, dest: int, ft: int, fs: int, fd: int) -> int:
+    return (0x12 << 26) | (1 << 25) | (dest << 21) | (ft << 16) | (fs << 11) | (fd << 6) | funct
+
+
+def vu_program(groups: list[tuple[int, int]]) -> list[int]:
+    """Um laco por palavra COP2: fontes vf1/vf2, destino vf3. ACC entra por VMULA x 1 e sai por VMADD + 0*0
+    (um ACC sem expoente e' lido como +0)."""
+    s0, s1, s2, t0 = 16, 17, 18, 8
+    lqc2, sqc2 = 0x36, 0x3E
+
+    def transfer(kind: int, rt: int, rd: int) -> int:  # 2 = CFC2, 6 = CTC2
+        return (0x12 << 26) | (kind << 21) | (rt << 16) | (rd << 11)
+
+    nop = vu_special(0x2F, 0, 0, 0)
+    code = _li(s0, INPUT) + _li(s1, OUTPUT)
+    code += [vu_upper(0x13, 0xF, 0, 0, 5),   # vmaxw vf5, vf0, vf0w  -> (1,1,1,1)
+             vu_upper(0x2C, 0xF, 0, 0, 7)]   # vsub  vf7, vf0, vf0   -> (0,0,0,0)
+    for word, count in groups:
+        code += _li(s2, count)
+        loop = len(code)
+        code += [_i(lqc2, s0, 1, 0), _i(lqc2, s0, 2, 16), _i(lqc2, s0, 4, 48),
+                 vu_special(0x2A, 0xF, 5, 4), nop, nop, nop,              # vmula ACC = vf4 * 1
+                 _i(lqc2, s0, 3, 32),
+                 _i(0x23, s0, t0, 64), transfer(6, t0, 22), _i(0x23, s0, t0, 68), transfer(6, t0, 21),
+                 transfer(6, 0, 18), nop, nop, nop,
+                 word, vu_special(0x3B, 0, 0, 0), nop, nop, nop, nop,     # vwaitq
+                 _i(sqc2, s1, 3, 0),
+                 transfer(2, t0, 22), _i(0x2B, s1, t0, 32), transfer(2, t0, 17), _i(0x2B, s1, t0, 36),
+                 transfer(2, t0, 18), _i(0x2B, s1, t0, 40), transfer(2, t0, 16), _i(0x2B, s1, t0, 44),
+                 vu_upper(0x29, 0xF, 7, 7, 6), nop, nop, nop,             # vmadd vf6 = ACC + 0*0
+                 _i(sqc2, s1, 6, 16),
+                 _i(0x09, s0, s0, VU_IN_STRIDE), _i(0x09, s1, s1, VU_OUT_STRIDE), _i(0x09, s2, s2, -1)]
+        code += [_i(0x05, s2, 0, loop - (len(code) + 1)), 0]
+    return code + _epilogue()
+
+
 def elf(segments: list[tuple[int, bytes]]) -> bytes:
     """ELF32 little-endian MIPS minimo com um PT_LOAD por segmento; entrada no primeiro.
     Cada segmento comeca num multiplo de PAGE no arquivo: desalinhado, o carregador (via host:) perde bytes."""

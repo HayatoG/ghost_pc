@@ -12,6 +12,12 @@ HOOK_ANCHOR = """    std::string CodeGenerator::translateMMIInstruction(const In
 HOOK = HOOK_ANCHOR + """        if (std::string replaced = ghostMmiOverride(inst); !replaced.empty())
             return replaced;
 """
+VU_ANCHOR = """    std::string CodeGenerator::translateVUInstruction(const Instruction &inst)
+    {
+"""
+VU_HOOK = VU_ANCHOR + """        if (std::string replaced = ghostVu0Override(inst); !replaced.empty())
+            return replaced;
+"""
 INCLUDE_ANCHOR = '#include "ps2_runtime_calls.h"\n'
 MACROS_END = "#endif // PS2_RUNTIME_MACROS_H"
 GAME_THREAD = 'ThreadNaming::SetCurrentThreadName("GameThread");\n'
@@ -34,9 +40,11 @@ def copy_upstream(root: Path, name: str) -> Path:
 
 
 def patch_runtime(root: Path, runtime: Path) -> None:
-    """O C++ emitido pelo lifter alterado chama ghost_mmi:: pelos macros do runtime."""
-    shutil.copy2(root / "src/ee/ghost_mmi.h", runtime / "include/ghost_mmi.h")
-    replace_exact(runtime / "include/ps2_runtime_macros.h", MACROS_END, f'#include "ghost_mmi.h"\n\n{MACROS_END}')
+    """O C++ emitido pelo lifter alterado chama ghost_mmi:: e ghost_vu0:: pelos macros do runtime."""
+    for name in ("ghost_mmi.h", "ghost_vu0.h"):
+        shutil.copy2(root / "src/ee" / name, runtime / "include" / name)
+    replace_exact(runtime / "include/ps2_runtime_macros.h", MACROS_END,
+                  f'#include "ghost_mmi.h"\n#include "ghost_vu0.h"\n\n{MACROS_END}')
 
 
 def patch_guest_fp_mode(root: Path, runtime: Path) -> None:
@@ -50,9 +58,11 @@ def patch_guest_fp_mode(root: Path, runtime: Path) -> None:
 def stage_lifter(root: Path) -> Path:
     source = copy_upstream(root, "lifter-src")
     library = source / "ps2xRecomp/src/lib"
-    shutil.copy2(root / "src/lifter/ghost_mmi_override.h", library / "ghost_mmi_override.h")
+    for name in ("ghost_mmi_override.h", "ghost_vu0_override.h"):
+        shutil.copy2(root / "src/lifter" / name, library / name)
     generator = library / "code_generator.cpp"
-    replace_exact(generator, INCLUDE_ANCHOR, INCLUDE_ANCHOR + '#include "ghost_mmi_override.h"\n')
+    replace_exact(generator, INCLUDE_ANCHOR, INCLUDE_ANCHOR + '#include "ghost_mmi_override.h"\n#include "ghost_vu0_override.h"\n')
     replace_exact(generator, HOOK_ANCHOR, HOOK)
+    replace_exact(generator, VU_ANCHOR, VU_HOOK)
     patch_runtime(root, source / "ps2xRuntime")
     return source
