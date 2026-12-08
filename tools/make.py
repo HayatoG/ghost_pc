@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Comando unico do projeto: python -I tools/make.py <setup|lifter|check> [--source <iso>]
+"""Comando unico do projeto: python -I tools/make.py <setup|lifter|inventory|check> [--source <iso>]
 
 setup  clona/fixa o PS2Recomp e valida o dump
 lifter compila o analisador e o recompilador em build/lifter
+inventory analisa o ELF do zero (precisa de GHIDRA_INSTALL_DIR) e mede a cobertura de .text
 check  testes + gates estaticos + dump (se informado)
 Saida: 0 sem falhas (SKIP = nao verificado), 1 com falha. Log em logs/.
 """
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import check_no_drift  # noqa: E402
 import dump  # noqa: E402
+import inventory  # noqa: E402
 
 log = logging.getLogger("make")
 
@@ -85,7 +87,7 @@ def unit_tests() -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("target", choices=["setup", "lifter", "check"])
+    parser.add_argument("target", choices=["setup", "lifter", "inventory", "check"])
     parser.add_argument("--source", help="ISO original do jogo")
     args = parser.parse_args()
     (ROOT / "logs").mkdir(exist_ok=True)
@@ -96,6 +98,13 @@ def main() -> int:
     if args.target == "lifter":
         return 1 if build_lifter() else 0
     source = find_source(args.source)
+    if args.target == "inventory":
+        if not source or (errors := verify_dump(source)):
+            log.error("dump ausente ou invalido: %s", errors if source else "use --source")
+            return 1
+        report = inventory.run(ROOT, source, ROOT / f"logs/ghidra_{stamp}.log")
+        log.info("%s", json.dumps(report))
+        return 0
     if args.target == "setup":
         if not source:
             log.error("informe o dump: --source <iso>")
