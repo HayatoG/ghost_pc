@@ -23,7 +23,7 @@ Ghidra 12.1.4 + ghidra-emotionengine-reloaded 2.1.39, projeto novo; exportador d
 | Marco | Estado |
 |---|---|
 | M0 | em andamento: hashes, ignore, lifter fixado e `make.py check` prontos; **falta o oráculo** |
-| M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; desvios, FPU, MMI e VU **não medidos** |
+| M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; FPU **divergente** (arredondamento, Q6b); desvios, MMI e VU **não medidos** |
 | M2–M5 | não iniciados |
 
 ## Conformidade (`make.py diff`, 08/12/2026)
@@ -37,7 +37,16 @@ C++ do lifter compilado com `/fp:strict`. Todos com **0 divergências**:
 | Memória até 64 bits (`LD/SD/LDL/LDR/SDL/SDR/LWU`) | PCSX2 2.8.2 interpretador | 216 | 5 400 |
 
 Sensibilidade conferida com erro injetado (Unicorn: 299 acusados; PCSX2: 288). O PCSX2 é emulador, não hardware.
-**Não coberto:** desvios e saltos, `LQ/SQ`, parte alta de 128 bits, estouro de `ADD/SUB/ADDI`, MULT com `rd`, `*1`, endereços especiais, FPU, MMI, VU0, VU1.
+**Não coberto:** desvios e saltos, `LQ/SQ`, parte alta de 128 bits, estouro de `ADD/SUB/ADDI`, MULT com `rd`, `*1`, endereços especiais, MMI, VU0, VU1.
+
+### FPU (24 codificações, 15 744 vetores, PCSX2 interpretador): **com divergências**
+| C++ levantado rodando com | Faixa normal | das quais 1 ULP | Especiais* | Só flags do FCR31 |
+|---|---:|---:|---:|---:|
+| arredondamento padrão do host (como o runtime está) | 3332 | 3077 | 1261 | 257 |
+| arredondamento para zero (experimento) | 14 | 0 | 998 | 457 |
+
+\* denormais, expoente 255 e saturação: o PCSX2 satura expoente 255, então aqui é referência fraca.
+Restantes na faixa normal com truncamento: `MAX/MIN` entre `+0` e `-0` (2) e `SQRT(-0)` (12; o comentário do lifter diz que o hardware dá `+0`, não verificado). O `diff` fica vermelho até o Q6b.
 
 ## Desconhecidos abertos
 - U2: alvos reais dos 4546 saltos indiretos (só aparecem em execução).

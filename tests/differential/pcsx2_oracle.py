@@ -100,6 +100,35 @@ def memory_program(groups: list[tuple[int, int]]) -> list[int]:
     return code + _epilogue()
 
 
+FPU_IN_STRIDE, FPU_OUT_STRIDE = 20, 16  # fs ft fd acc fcr31  ->  fd acc fcr31 (0)
+
+
+def _fpu_s(funct: int, ft: int, fs: int, fd: int) -> int:
+    return (0x11 << 26) | (0x10 << 21) | (ft << 16) | (fs << 11) | (fd << 6) | funct
+
+
+def fpu_program(groups: list[tuple[int, int]]) -> list[int]:
+    """Um laco por palavra COP1: fs=$f1, ft=$f2, fd=$f3. ACC entra por MULA.S x 1.0 e sai por MADD.S + 0*0
+    (por isso um ACC sem expoente e' lido como +0)."""
+    s0, s1, s2, t0 = 16, 17, 18, 8
+    lwc1, swc1 = 0x31, 0x39
+    code = _li(s0, INPUT) + _li(s1, OUTPUT)
+    code += _li(t0, 0x3F800000) + [(0x11 << 26) | (4 << 21) | (t0 << 16) | (5 << 11),   # mtc1 $f5 = 1.0
+                                   (0x11 << 26) | (4 << 21) | (6 << 11)]                # mtc1 $f6 = 0.0
+    for word, count in groups:
+        code += _li(s2, count)
+        loop = len(code)
+        code += [_i(lwc1, s0, 1, 0), _i(lwc1, s0, 2, 4), _i(lwc1, s0, 4, 12), _fpu_s(0x1A, 5, 4, 0),
+                 _i(lwc1, s0, 3, 8), _i(0x23, s0, t0, 16), (0x11 << 26) | (6 << 21) | (t0 << 16) | (31 << 11), 0,
+                 word, 0,
+                 (0x11 << 26) | (2 << 21) | (t0 << 16) | (31 << 11), 0,                  # cfc1 t0, $31
+                 _i(swc1, s1, 3, 0), _fpu_s(0x1C, 6, 6, 7), _i(swc1, s1, 7, 4),
+                 _i(0x2B, s1, t0, 8), _i(0x2B, s1, 0, 12),
+                 _i(0x09, s0, s0, FPU_IN_STRIDE), _i(0x09, s1, s1, FPU_OUT_STRIDE), _i(0x09, s2, s2, -1)]
+        code += [_i(0x05, s2, 0, loop - (len(code) + 1)), 0]
+    return code + _epilogue()
+
+
 def elf(segments: list[tuple[int, bytes]]) -> bytes:
     """ELF32 little-endian MIPS minimo com um PT_LOAD por segmento; entrada no primeiro.
     Cada segmento comeca num multiplo de PAGE no arquivo: desalinhado, o carregador (via host:) perde bytes."""
@@ -146,7 +175,7 @@ def available() -> bool:
 
 
 def run(root: Path, groups: list[tuple[int, int]], inputs: bytes, timeout: float = 300,
-        build_program=program) -> bytes:
+        build_program=program, out_stride: int = OUT_STRIDE) -> bytes:
     """Executa o ELF no PCSX2 e devolve a area de saida."""
     source, bios = Path(os.environ["GHOST_PCSX2"]), Path(os.environ["GHOST_BIOS"])
     local = root / "work/pcsx2"
@@ -159,7 +188,7 @@ def run(root: Path, groups: list[tuple[int, int]], inputs: bytes, timeout: float
     words = build_program(groups)
     image = root / "work/ee_oracle.elf"
     image.write_bytes(elf([(CODE, struct.pack(f"<{len(words)}I", *words)), (INPUT, inputs)]))
-    total = sum(count for _, count in groups) * OUT_STRIDE
+    total = sum(count for _, count in groups) * out_stride
     with socket.socket() as probe:
         if probe.connect_ex(("127.0.0.1", PINE_PORT)) == 0:
             raise RuntimeError("ja existe um servidor PINE na porta: feche o outro PCSX2")
@@ -173,7 +202,7 @@ def run(root: Path, groups: list[tuple[int, int]], inputs: bytes, timeout: float
                 with socket.create_connection(("127.0.0.1", PINE_PORT), timeout=10) as sock:
                     while time.monotonic() < deadline:
                         if struct.unpack("<Q", pine_read64(sock, range(DONE, DONE + 8, 8)))[0] == MAGIC:
-                            return pine_read64(sock, range(OUTPUT, OUTPUT + total, 8))
+                            return pine_read64(sock, range(OUTPUT, OUTPUT + (total + 7) // 8 * 8, 8))[:total]
                         time.sleep(1)
             except OSError:
                 time.sleep(1)
