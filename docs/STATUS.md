@@ -23,7 +23,7 @@ Ghidra 12.1.4 + ghidra-emotionengine-reloaded 2.1.39, projeto novo; exportador d
 | Marco | Estado |
 |---|---|
 | M0 | em andamento: hashes, ignore, lifter fixado e `make.py check` prontos; **falta o oráculo** |
-| M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; FPU **divergente** (arredondamento, Q6b); desvios, MMI e VU **não medidos** |
+| M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; FPU **divergente** (arredondamento, Q6b); MMI **divergente** (Q5b); desvios e VU **não medidos** |
 | M2–M5 | não iniciados |
 
 ## Conformidade (`make.py diff`, 08/12/2026)
@@ -37,7 +37,7 @@ C++ do lifter compilado com `/fp:strict`. Todos com **0 divergências**:
 | Memória até 64 bits (`LD/SD/LDL/LDR/SDL/SDR/LWU`) | PCSX2 2.8.2 interpretador | 216 | 5 400 |
 
 Sensibilidade conferida com erro injetado (Unicorn: 299 acusados; PCSX2: 288). O PCSX2 é emulador, não hardware.
-**Não coberto:** desvios e saltos, `LQ/SQ`, parte alta de 128 bits, estouro de `ADD/SUB/ADDI`, MULT com `rd`, `*1`, endereços especiais, MMI, VU0, VU1.
+**Não coberto:** desvios e saltos, `LQ/SQ`, parte alta de 128 bits, estouro de `ADD/SUB/ADDI`, MULT com `rd`, `*1`, endereços especiais, VU0, VU1.
 
 ### FPU (24 codificações, 15 744 vetores, PCSX2 interpretador): **com divergências**
 | C++ levantado rodando com | Faixa normal | das quais 1 ULP | Especiais* | Só flags do FCR31 |
@@ -47,6 +47,11 @@ Sensibilidade conferida com erro injetado (Unicorn: 299 acusados; PCSX2: 288). O
 
 \* denormais, expoente 255 e saturação: o PCSX2 satura expoente 255, então aqui é referência fraca.
 Restantes na faixa normal com truncamento: `MAX/MIN` entre `+0` e `-0` (2) e `SQRT(-0)` (12; o comentário do lifter diz que o hardware dá `+0`, não verificado). O `diff` fica vermelho até o Q6b.
+
+### MMI (126 codificações, 12 600 vetores, PCSX2 interpretador): **34 instruções divergem**
+São defeitos do lifter, visíveis no C++ emitido (ex.: `PABSW` lê `rs` em vez de `rt`; `PADDUH/PSUBUH` não saturam; `PMTHI/PMFHI` não movem 128 bits).
+No `.text` do jogo (varredura linear) aparecem **7** das divergentes: `PEXEW` 21, `PINTEH` 8, `PMULTH` 5, `PEXEH` 3, `PHMSBH` 3, `PSLLVW` 3, `PROT3W` 2.
+`PSLLH/PSRLH` só divergem com deslocamento 31; o jogo usa 1, 2 e 15.
 
 ## Desconhecidos abertos
 - U2: alvos reais dos 4546 saltos indiretos (só aparecem em execução).

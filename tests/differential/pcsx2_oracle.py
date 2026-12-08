@@ -129,6 +129,29 @@ def fpu_program(groups: list[tuple[int, int]]) -> list[int]:
     return code + _epilogue()
 
 
+MMI_IN_STRIDE, MMI_OUT_STRIDE = 80, 48  # rs rt rd hi lo (128 bits)  ->  rd hi lo
+
+
+def mmi_program(groups: list[tuple[int, int]]) -> list[int]:
+    """Um laco por palavra MMI: rs=$4, rt=$5, rd=$6 e HI/LO de 128 bits (PMTHI/PMTLO, PMFHI/PMFLO)."""
+    s0, s1, s2, t0 = 16, 17, 18, 8
+    lq, sq, mmi = 0x1E, 0x1F, 0x1C << 26
+    code = _li(s0, INPUT) + _li(s1, OUTPUT)
+    for word, count in groups:
+        code += _li(s2, count)
+        loop = len(code)
+        code += [_i(lq, s0, t0, 48), mmi | (t0 << 21) | (8 << 6) | 0x29,      # pmthi
+                 _i(lq, s0, t0, 64), mmi | (t0 << 21) | (9 << 6) | 0x29,      # pmtlo
+                 _i(lq, s0, 4, 0), _i(lq, s0, 5, 16), _i(lq, s0, 6, 32),
+                 word,
+                 _i(sq, s1, 6, 0),
+                 mmi | (t0 << 11) | (8 << 6) | 0x09, _i(sq, s1, t0, 16),      # pmfhi
+                 mmi | (t0 << 11) | (9 << 6) | 0x09, _i(sq, s1, t0, 32),      # pmflo
+                 _i(0x09, s0, s0, MMI_IN_STRIDE), _i(0x09, s1, s1, MMI_OUT_STRIDE), _i(0x09, s2, s2, -1)]
+        code += [_i(0x05, s2, 0, loop - (len(code) + 1)), 0]
+    return code + _epilogue()
+
+
 def elf(segments: list[tuple[int, bytes]]) -> bytes:
     """ELF32 little-endian MIPS minimo com um PT_LOAD por segmento; entrada no primeiro.
     Cada segmento comeca num multiplo de PAGE no arquivo: desalinhado, o carregador (via host:) perde bytes."""
