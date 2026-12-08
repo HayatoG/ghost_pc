@@ -24,7 +24,8 @@ class AnchorTest(unittest.TestCase):
         for text, anchor in ((generator, patch_lifter.HOOK_ANCHOR), (generator, patch_lifter.INCLUDE_ANCHOR),
                              (generator, patch_lifter.VU_ANCHOR),
                              (runtime, patch_lifter.GAME_THREAD), (runtime, patch_lifter.RUNTIME_INCLUDE),
-                             (macros, patch_lifter.MACROS_END), (memory, patch_lifter.EMPTY_CHAIN_ANCHOR)):
+                             (macros, patch_lifter.MACROS_END), (memory, patch_lifter.EMPTY_CHAIN_ANCHOR),
+                             *((generator, anchor) for anchor in patch_lifter.VF0_ANCHORS)):
             self.assertEqual(text.count(anchor), 1, anchor)
 
 

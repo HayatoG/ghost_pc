@@ -52,6 +52,9 @@ def instructions() -> list[tuple[str, int]]:
     for fields in (0x0, 0x6, 0xF):
         out += [(f"vdiv.{fields:x}", extended(0x38, fields, 2, 1)), (f"vrsqrt.{fields:x}", extended(0x3A, fields, 2, 1))]
     out += [(f"vsqrt.{ftf}", extended(0x39, ftf << 2, 2, 0)) for ftf in range(4)]
+    # destino vf0: so' flags; o registrador constante nao pode mudar
+    out += [("vsub>vf0", upper(0x2C, XYZW, 2, 1, 0)), ("vsubx>vf0", upper(0x04, XYZW, 2, 1, 0)),
+            ("vadd.c>vf0", upper(0x28, 0xC, 2, 1, 0)), ("vmove>vf0", extended(0x30, XYZW, 0, 1))]
     return out
 
 
@@ -85,6 +88,9 @@ def main() -> int:
     out = load_oracle(ROOT, groups, inputs, build_program=pcsx2_oracle.vu_program,
                       out_stride=pcsx2_oracle.VU_OUT_STRIDE)
     expected = list(struct.iter_unpack("<12I", out))
+    # VF00 e' constante na arquitetura: (0, 0, 0, 1.0)
+    vf0_changed = sorted({cases[index][0] for (index, _), line in zip(rows, got, strict=True)
+                          if line[11:15] != [0, 0, 0, 0x3F800000]})
     report: dict[str, dict] = {}
     for (index, values), actual, record in zip(rows, got, expected, strict=True):
         name = cases[index][0]
@@ -109,8 +115,9 @@ def main() -> int:
             "by_instruction": report}
     (ROOT / "logs/differential_ee_vu0.json").write_text(json.dumps(full, indent=2), encoding="utf-8")
     print(f"encodings={len(cases)} vetores={len(rows)} totais={totals}")
+    print("vf0 alterado por:", vf0_changed)
     print("divergem na faixa normal:", {n: (e["normal"], e["normal_1ulp"]) for n, e in report.items() if e["normal"]})
-    return 1 if totals["normal"] or totals["special"] else 2
+    return 1 if vf0_changed or totals["normal"] or totals["special"] else 2
 
 
 if __name__ == "__main__":

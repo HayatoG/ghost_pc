@@ -12,7 +12,7 @@ Proposta do agente sob o `/goal` do dono (08/12/2026); o dono pode reordenar. Ca
 - [x] Q6. Compilar o código levantado e o runtime com `/fp:strict`. **Gate:** log sem `/fp:fast`, link concluído.
 - [x] Q6b. Threads do guest em arredondamento para zero (FPU), por alteração ancorada no runtime, sem afetar o host onde não deve. **Gate:** `test_ee_fpu.py` com o modo do runtime sem divergência normal de 1 ULP.
 - [x] Q7. Boot headless até o primeiro quadro, com todo alvo ausente e syscall sem HLE contados. **Gate:** relatório da execução. (Feito com janela, não headless.)
-- [ ] Q5c. O lifter gravava no `VF00` constante do VU0 (163 pontos no jogo), fora do que o Q5 testava. **Gate:** `test_ee_vu0.py` com 0 casos de `vf0` alterado.
+- [x] Q5c. O lifter gravava no `VF00` constante do VU0 (163 pontos no jogo), fora do que o Q5 testava. **Gate:** `test_ee_vu0.py` com 0 casos de `vf0` alterado.
 - [ ] Q7b. Flags MAC/status do VU0: o jogo as lê (`CFC2`) e o lifter não as calcula. **Gate:** `test_ee_vu0.py` sem diferença de flags nas operações usadas.
 - [ ] Q8. `--verify N` lockstep na abertura. **Gate:** 0 divergências não contadas.
 - [ ] Q9. Primeiro quadro 1× comparado com referência. **Gate:** métrica registrada.

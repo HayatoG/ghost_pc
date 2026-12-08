@@ -32,6 +32,8 @@ EMPTY_CHAIN_FIX = """                    else if (!stalled && (channelBase == 0x
                                                                                       : 0u);
                     }
 """
+VF0_ANCHORS = ("return InstructionTranslator(*this).translate(inst, {});",
+               "return InstructionTranslator(*this).translate(inst, memoryHint);")
 INCLUDE_ANCHOR = '#include "ps2_runtime_calls.h"\n'
 MACROS_END = "#endif // PS2_RUNTIME_MACROS_H"
 GAME_THREAD = 'ThreadNaming::SetCurrentThreadName("GameThread");\n'
@@ -77,11 +79,14 @@ def patch_empty_dma_chain(runtime: Path) -> None:
 def stage_lifter(root: Path) -> Path:
     source = copy_upstream(root, "lifter-src")
     library = source / "ps2xRecomp/src/lib"
-    for name in ("ghost_mmi_override.h", "ghost_vu0_override.h"):
+    for name in ("ghost_mmi_override.h", "ghost_vu0_override.h", "ghost_vf0.h"):
         shutil.copy2(root / "src/lifter" / name, library / name)
     generator = library / "code_generator.cpp"
-    replace_exact(generator, INCLUDE_ANCHOR, INCLUDE_ANCHOR + '#include "ghost_mmi_override.h"\n#include "ghost_vu0_override.h"\n')
+    replace_exact(generator, INCLUDE_ANCHOR, INCLUDE_ANCHOR + '#include "ghost_mmi_override.h"\n#include "ghost_vu0_override.h"\n#include "ghost_vf0.h"\n')
     replace_exact(generator, HOOK_ANCHOR, HOOK)
     replace_exact(generator, VU_ANCHOR, VU_HOOK)
+    for anchor in VF0_ANCHORS:
+        call = anchor.removeprefix("return ").removesuffix(";")
+        replace_exact(generator, anchor, f"return ghostKeepVf0({call});")
     patch_runtime(root, source / "ps2xRuntime")
     return source

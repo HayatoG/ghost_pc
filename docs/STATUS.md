@@ -59,7 +59,9 @@ Relevantado em 08/12/2026: 42 350 arquivos, duas execuções iguais.
 | Com `src/ee/ghost_vu0.h` (`VDIV`, `VSQRT`, `VRSQRT`, `VCLIP`) | 5 | 1929 |
 
 Restam: sinal de zero em `MAX/MIN` (3) e 1 ULP em `VRSQRT` (2). **Flags MAC não são calculadas** pelo lifter (10 336 vetores diferem) e o jogo as lê: item Q7b.
-Não coberto: inteiros VI, transferências, `LQI/SQI`, `VCALLMS`, registrador R.
+`VF00` constante (Q5c): o lifter o gravava (163 escritas no código do jogo); corrigido em `src/lifter/ghost_vf0.h`. Com 4 casos de destino `vf0` (118 codificações, 14 160 vetores): `vf0` alterado em 0; sem a correção o teste acusa os 4. Faixa normal e especiais iguais (5 e 1929).
+Relevantado: digest `838dd22b…`, duas execuções iguais; build e boot seguintes mostram o mesmo menu.
+Não coberto: `LQC2/QMTC2` com `vf0`, inteiros VI, transferências, `LQI/SQI`, `VCALLMS`, registrador R.
 
 ## Build (08/12/2026)
 MSVC 2022, 1434 unidades, 0 com `/fp:fast`, 1373 com `/fp:strict`; link concluído (137 MB). Sem LTCG (o `link.exe` estoura a pilha com `/GL`).
