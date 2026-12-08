@@ -24,7 +24,7 @@ Ghidra 12.1.4 + ghidra-emotionengine-reloaded 2.1.39, projeto novo; exportador d
 |---|---|
 | M0 | em andamento: hashes, ignore, lifter fixado e `make.py check` prontos; **falta o oráculo** |
 | M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; FPU conferida na faixa normal salvo sinal de zero; MMI conferida salvo `PMADDW/PMSUBW`; VU0 conferido na faixa normal, com flags MAC; desvios sem ligação conferidos; chamadas, saltos indiretos e VU1 **não medidos** |
-| M2–M5 | não iniciados |
+| M2–M5 | não iniciados (M3: só a medição do Q9, com diferenças) |
 
 ## Conformidade (`make.py diff`, 08/12/2026)
 C++ do lifter compilado com `/fp:strict`. Todos com **0 divergências**:
@@ -92,6 +92,12 @@ Causa: o runtime só concluía (e interrompia) um DMA em cadeia que transportass
 **Primeiro quadro** (60 s, com janela, não headless): menu de idioma desenhado, 5 opções legíveis; 0 alvos ausentes, 0 syscalls desconhecidas, 0 linhas de não implementado ou erro no log.
 A captura é só da janela (`tools/window_shot.py`, em `logs/`, não versionada). Sem comparação com referência (Q9) e sem entrada testada.
 
+## Primeiro quadro (Q9, `make.py frame --seconds 35`, 08/12/2026): **diferente**
+Menu de idioma, 639×511: quadro apresentado pelo port × framebuffer na VRAM de um savestate do PCSX2 (GS em software).
+326 529 pixels; 66 266 diferentes (20,3%), 33 526 com diferença > 8 em algum canal; erro médio absoluto 3,17 de 255; 1444 nas colunas `x % 64 == 63` (U7).
+As diferenças se concentram em bordas e texturas; o fundo liso é igual. Deslocar 1 pixel inteiro não resolve (medido em linhas alternadas).
+Não coberto: DISPFB da referência (suposto igual ao do port), alfa, saída de vídeo, outras telas.
+
 ## Desconhecidos abertos
 - U2: alvos reais dos 4546 saltos indiretos (só aparecem em execução).
 - U3: stubs (53 de syscall por nome do exportador + 115 do SDK por assinatura) substituem código do jogo pelo HLE do runtime; sem prova de equivalência.
@@ -100,6 +106,9 @@ A captura é só da janela (`tools/window_shot.py`, em `logs/`, não versionada)
 
 - U6: `PMADDW/PMSUBW`: o PCSX2 dá 1 a mais na palavra alta em parte dos vetores; seguimos a acumulação de 64 bits. O jogo não usa.
 - U7: riscos pretos verticais no menu, espaçados em 64 pixels do original; causa não investigada (rasterização do GS do runtime é suspeita).
+
+- U8: causa das diferenças do Q9 em bordas e texturas; suspeita (não verificada) de amostragem/subpixel no rasterizador do runtime.
+- U9: a VRAM do port lida logo após a apresentação traz no fbp 0 restos de outro desenho que não aparecem no quadro apresentado; causa não investigada.
 
 ## Item atual
 Ver `QUEUE.md`.

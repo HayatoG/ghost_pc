@@ -117,6 +117,18 @@ def patch_verify(root: Path, runtime: Path) -> None:
     replace_exact(source, KICK_ANCHOR, '    ghost_verify::taint("hardware");' + chr(10) + KICK_ANCHOR)
 
 
+FRAME_INCLUDE = '#include "runtime/gs/gs_frontend.h"\n'
+FRAME_ANCHOR = "            frame = m_backend->Present(request);\n"
+
+
+def patch_frame_dump(root: Path, runtime: Path) -> None:
+    """Q9: grava quadro e VRAM, desligada sem GHOST_FRAME_DUMP."""
+    shutil.copy2(root / "src/verify/ghost_frame.h", runtime / "include/ghost_frame.h")
+    source = runtime / "src/lib/gs/gs_frontend.cpp"
+    replace_exact(source, FRAME_INCLUDE, FRAME_INCLUDE + '#include "ghost_frame.h"' + chr(10))
+    replace_exact(source, FRAME_ANCHOR, FRAME_ANCHOR + "            ghost_frame::dump(request, frame, *m_backend);" + chr(10))
+
+
 def stage_lifter(root: Path) -> Path:
     source = copy_upstream(root, "lifter-src")
     library = source / "ps2xRecomp/src/lib"
