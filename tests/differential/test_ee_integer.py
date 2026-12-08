@@ -115,7 +115,7 @@ def load_oracle():
     return run
 
 
-def build(words: list[int]) -> Path:
+def build(words: list[int], runner: str = "ee_run") -> Path:
     OUT.mkdir(parents=True, exist_ok=True)
     lifter = ROOT / "build/lifter"
     third = ROOT / "third_party/PS2Recomp"
@@ -135,14 +135,14 @@ def build(words: list[int]) -> Path:
         f'call "{install}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul || exit /b 1',
         f'cl {flags} {includes} "{ROOT / "tests/differential/ee_emit.cpp"}" /Fe:ee_emit.exe /link {libraries} || exit /b 1',
         ".\\ee_emit.exe < words.txt > cases.inc || exit /b 1",
-        f'cl {flags} {includes} /I. "{ROOT / "tests/differential/ee_run.cpp"}" /Fe:ee_run.exe || exit /b 1',
+        f'cl {flags} {includes} /I. "{ROOT / f"tests/differential/{runner}.cpp"}" /Fe:{runner}.exe || exit /b 1',
     ]) + "\n", encoding="utf-8")
     done = subprocess.run(["cmd", "/c", str(script)], cwd=OUT, capture_output=True, text=True,
                           errors="replace", stdin=subprocess.DEVNULL, timeout=600)
     (ROOT / "logs/differential_build.log").write_text(done.stdout + done.stderr, encoding="utf-8")
     if done.returncode:
         raise RuntimeError("build do oraculo falhou; ver logs/differential_build.log\n" + done.stdout[-3000:])
-    return OUT / "ee_run.exe"
+    return OUT / f"{runner}.exe"
 
 
 def main() -> int:

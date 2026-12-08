@@ -28,7 +28,8 @@ Ghidra 12.1.4 + ghidra-emotionengine-reloaded 2.1.39, projeto novo; exportador d
 
 ## Conformidade (`make.py diff`, 08/12/2026)
 C++ do lifter compilado com `/fp:strict` x Unicorn 2.1.2 MIPS32: 82 codificações, 26 109 vetores, **0 divergências**. Sensibilidade conferida: referência trocada de `addu` para `subu` acusa 299.
-**Não coberto:** operações `d*`, operandos de 64 bits, loads/stores, desvios, MULT com `rd`, `*1`, divisão por zero, `INT_MIN/-1`, estouro, FPU, MMI, VU0, VU1.
+Loads/stores de até 32 bits (inclui `LWL/LWR/SWL/SWR`): 120 codificações, 5 400 vetores, **0 divergências** (registrador e janela de 16 bytes).
+**Não coberto:** operações `d*`, operandos de 64 bits, `LD/SD/LQ/SQ/LDL/LDR/SDL/SDR`, endereços especiais, desvios, MULT com `rd`, `*1`, divisão por zero, `INT_MIN/-1`, estouro, FPU, MMI, VU0, VU1.
 
 ## Desconhecidos abertos
 - U2: alvos reais dos 4546 saltos indiretos (só aparecem em execução).
