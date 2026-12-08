@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import dump
+import window_shot
 
 
 def extract_disc(source: Path, manifest: dict, target: Path) -> int:
@@ -64,8 +65,11 @@ def launch(exe: Path, disc: Path, serial: str, seconds: float, log_path: Path) -
         try:
             state = {"exit_code": process.wait(timeout=seconds), "running_at_deadline": False}
         except subprocess.TimeoutExpired:
+            window_shot.hide_debug_panel(process.pid)
+            shot = window_shot.capture(process.pid, log_path.with_suffix(".png"))
             closed = stop(process)
-            state = {"exit_code": process.returncode, "running_at_deadline": True, "closed_cleanly": closed}
+            state = {"exit_code": process.returncode, "running_at_deadline": True, "closed_cleanly": closed,
+                     "frame": shot}
     return {**state, **summarize(log_path.read_text(encoding="utf-8", errors="replace"))}
 
 

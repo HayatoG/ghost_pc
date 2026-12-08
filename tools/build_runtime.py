@@ -31,6 +31,7 @@ def stage(root: Path) -> Path:
     replace_exact(runtime / "cmake/ReleaseMode.cmake", FAST_LINE, "/fp:strict")
     patch_lifter.patch_runtime(root, runtime)
     patch_lifter.patch_guest_fp_mode(root, runtime)
+    patch_lifter.patch_empty_dma_chain(runtime)
     for line in NO_LTCG:
         replace_exact(runtime / "cmake/ReleaseMode.cmake", line, "")
     for name, old, new, expected in MSVC_FIXES:

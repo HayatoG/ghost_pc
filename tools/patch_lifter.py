@@ -18,6 +18,20 @@ VU_ANCHOR = """    std::string CodeGenerator::translateVUInstruction(const Instr
 VU_HOOK = VU_ANCHOR + """        if (std::string replaced = ghostVu0Override(inst); !replaced.empty())
             return replaced;
 """
+EMPTY_CHAIN_ANCHOR = """                    // else if (channelBase == 0x10009000u)
+                    // {
+
+                    // }
+"""
+EMPTY_CHAIN_FIX = """                    else if (!stalled && (channelBase == 0x1000A000u || channelBase == 0x10009000u ||
+                                          channelBase == 0x10008000u))
+                    {
+                        // Uma cadeia sem dados tambem termina e levanta a interrupcao no DMAC.
+                        completeDmacChannel(channelBase, channelBase == 0x1000A000u ? 2u
+                                                         : channelBase == 0x10009000u ? 1u
+                                                                                      : 0u);
+                    }
+"""
 INCLUDE_ANCHOR = '#include "ps2_runtime_calls.h"\n'
 MACROS_END = "#endif // PS2_RUNTIME_MACROS_H"
 GAME_THREAD = 'ThreadNaming::SetCurrentThreadName("GameThread");\n'
@@ -53,6 +67,11 @@ def patch_guest_fp_mode(root: Path, runtime: Path) -> None:
     source = runtime / "src/lib/ps2_runtime.cpp"
     replace_exact(source, RUNTIME_INCLUDE, RUNTIME_INCLUDE + '#include "ghost_fp_mode.h"\n')
     replace_exact(source, GAME_THREAD, GAME_THREAD + "        ghost_set_guest_fp_mode();\n")
+
+
+def patch_empty_dma_chain(runtime: Path) -> None:
+    """O runtime so' concluia um DMA em cadeia que tivesse transferido dados."""
+    replace_exact(runtime / "src/lib/ps2_memory.cpp", EMPTY_CHAIN_ANCHOR, EMPTY_CHAIN_FIX)
 
 
 def stage_lifter(root: Path) -> Path:

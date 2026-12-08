@@ -46,7 +46,7 @@ Sensibilidade conferida com erro injetado (Unicorn: 299 acusados; PCSX2: 288). O
 | arredondamento para zero (experimento) | 14 | 0 | 998 | 457 |
 
 \* denormais, expoente 255 e saturação: o PCSX2 satura expoente 255, então aqui é referência fraca.
-Restantes na faixa normal com truncamento: `MAX/MIN` entre `+0` e `-0` (2) e `SQRT(-0)` (12; o comentário do lifter diz que o hardware dá `+0`, não verificado). O Corrigido no Q6b; o `diff` segue vermelho pelos casos restantes.
+Restantes na faixa normal com truncamento: `MAX/MIN` entre `+0` e `-0` (2) e `SQRT(-0)` (12; o comentário do lifter diz que o hardware dá `+0`, não verificado). Corrigido no Q6b; o `diff` segue vermelho pelos casos restantes.
 
 ### MMI (126 codificações, 12 600 vetores, PCSX2 interpretador)
 Lifter original: **34 instruções divergiam** (7 usadas pelo jogo). Com `src/ee/ghost_mmi.h` (Q5b): **2 divergem**, `PMADDW` e `PMSUBW`, nenhuma no `.text` do jogo.
@@ -66,12 +66,16 @@ MSVC 2022, 1434 unidades, 0 com `/fp:fast`, 1373 com `/fp:strict`; link concluí
 A thread do jogo trunca (`src/ee/ghost_fp_mode.h`, Q6b): FPU na faixa normal sem diferença de 1 ULP; restam 14 casos de sinal de zero (`MAX`, `MIN`, `SQRT(-0)`).
 O link usa `/FORCE:MULTIPLE` (do projeto original): símbolos duplicados não falham.
 
-## Boot (Q7, em andamento)
+## Boot (Q7, 08/12/2026)
 Primeiro executável (sem correções), 20–30 s: o ELF carrega e executa; 0 alvos ausentes e 0 syscalls desconhecidas no log; **nenhum quadro**.
 Parava em `sceSifInitRpc` (`0x002D1588`), esperando o IOP, porque o SDK não estava identificado.
 O analisador do próprio PS2Recomp reconhece o SDK por assinatura; ligamos só a fronteira com IOP/periféricos (115 funções, `tools/sdk_stubs.py`).
 Boot seguinte (30 s): `sceSifInitRpc` passa; parava em `0x002D6340`, esperando o `LOADFILE` da BIOS.
 `sceSifLoadModule` ligado à mão (`0x002D6C80`, evidência em `tools/sdk_stubs.py`): 116 funções. Relevantado: digest `d316b368…`, duas execuções iguais.
+Boot seguinte: 9 módulos IOP, `GsSetCrt` PAL e os 7 arquivos do disco; parava em `WaitSema` (`ra=0x19CA18`).
+Causa: o runtime só concluía (e interrompia) um DMA em cadeia que transportasse dados; corrigido por alteração ancorada (`patch_empty_dma_chain`).
+**Primeiro quadro** (60 s, com janela, não headless): menu de idioma desenhado, 5 opções legíveis; 0 alvos ausentes, 0 syscalls desconhecidas, 0 linhas de não implementado ou erro no log.
+A captura é só da janela (`tools/window_shot.py`, em `logs/`, não versionada). Sem comparação com referência (Q9) e sem entrada testada.
 
 ## Desconhecidos abertos
 - U2: alvos reais dos 4546 saltos indiretos (só aparecem em execução).
@@ -80,6 +84,7 @@ Boot seguinte (30 s): `sceSifInitRpc` passa; parava em `0x002D6340`, esperando o
 - U1: quanto o PCSX2 reproduz o FPU não-IEEE e as VUs do R5900 (sem PS2 real para conferir).
 
 - U6: `PMADDW/PMSUBW`: o PCSX2 dá 1 a mais na palavra alta em parte dos vetores; seguimos a acumulação de 64 bits. O jogo não usa.
+- U7: riscos pretos verticais no menu, espaçados em 64 pixels do original; causa não investigada (rasterização do GS do runtime é suspeita).
 
 ## Item atual
 Ver `QUEUE.md`.
