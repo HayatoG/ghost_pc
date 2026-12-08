@@ -5,7 +5,7 @@
 Só números medidos. Máximo de 120 linhas.
 
 ## Arquitetura
-Tier 2, recompilação estática (aprovada em 08/12/2026). Lifter: PS2Recomp `ccc1655` (`lifter.lock.json`), sem patches.
+Tier 2, recompilação estática (aprovada em 08/12/2026). Lifter: PS2Recomp `ccc1655` (`lifter.lock.json`); alterações nossas só em cópia, ancoradas (`tools/patch_lifter.py`, `tools/build_runtime.py`).
 
 ## Binário (medido em 08/12/2026, leitura do cabeçalho ELF)
 `SLES_530.20`, ELF32 MIPS little-endian, entrada `0x00100008`, 3 742 404 bytes.
@@ -23,7 +23,7 @@ Ghidra 12.1.4 + ghidra-emotionengine-reloaded 2.1.39, projeto novo; exportador d
 | Marco | Estado |
 |---|---|
 | M0 | em andamento: hashes, ignore, lifter fixado e `make.py check` prontos; **falta o oráculo** |
-| M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; FPU **divergente** (arredondamento, Q6b); MMI **divergente** (Q5b); desvios e VU **não medidos** |
+| M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; FPU **divergente** (arredondamento, Q6b); MMI conferida salvo `PMADDW/PMSUBW`; desvios e VU **não medidos** |
 | M2–M5 | não iniciados |
 
 ## Conformidade (`make.py diff`, 08/12/2026)
@@ -48,16 +48,17 @@ Sensibilidade conferida com erro injetado (Unicorn: 299 acusados; PCSX2: 288). O
 \* denormais, expoente 255 e saturação: o PCSX2 satura expoente 255, então aqui é referência fraca.
 Restantes na faixa normal com truncamento: `MAX/MIN` entre `+0` e `-0` (2) e `SQRT(-0)` (12; o comentário do lifter diz que o hardware dá `+0`, não verificado). O `diff` fica vermelho até o Q6b.
 
-### MMI (126 codificações, 12 600 vetores, PCSX2 interpretador): **34 instruções divergem**
-São defeitos do lifter, visíveis no C++ emitido (ex.: `PABSW` lê `rs` em vez de `rt`; `PADDUH/PSUBUH` não saturam; `PMTHI/PMFHI` não movem 128 bits).
-No `.text` do jogo (varredura linear) aparecem **7** das divergentes: `PEXEW` 21, `PINTEH` 8, `PMULTH` 5, `PEXEH` 3, `PHMSBH` 3, `PSLLVW` 3, `PROT3W` 2.
-`PSLLH/PSRLH` só divergem com deslocamento 31; o jogo usa 1, 2 e 15.
+### MMI (126 codificações, 12 600 vetores, PCSX2 interpretador)
+Lifter original: **34 instruções divergiam** (7 usadas pelo jogo). Com `src/ee/ghost_mmi.h` (Q5b): **2 divergem**, `PMADDW` e `PMSUBW`, nenhuma no `.text` do jogo.
+Relevantado em 08/12/2026: 42 350 arquivos, digest `84e5fdb6…`, duas execuções iguais.
 
 ## Desconhecidos abertos
 - U2: alvos reais dos 4546 saltos indiretos (só aparecem em execução).
 - U3: 53 stubs do TOML são classificados por nome; sem prova de equivalência.
 - U5: o PCSX2 para em `SUB` com `rt = 0x80000000` mesmo sem estouro matemático; comportamento no PS2 não verificado.
 - U1: quanto o PCSX2 reproduz o FPU não-IEEE e as VUs do R5900 (sem PS2 real para conferir).
+
+- U6: `PMADDW/PMSUBW`: o PCSX2 dá 1 a mais na palavra alta em parte dos vetores; seguimos a acumulação de 64 bits. O jogo não usa.
 
 ## Item atual
 Ver `QUEUE.md`.

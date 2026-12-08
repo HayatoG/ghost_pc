@@ -118,7 +118,7 @@ def load_oracle():
 def build(words: list[int], runner: str = "ee_run") -> Path:
     OUT.mkdir(parents=True, exist_ok=True)
     lifter = ROOT / "build/lifter"
-    third = ROOT / "third_party/PS2Recomp"
+    third = ROOT / "work/lifter-src"  # PS2Recomp com as nossas alteracoes (make.py lifter)
     libraries = " ".join(f'"{p}"' for p in lifter.rglob("*.lib"))
     includes = " ".join(f'/I"{p}"' for p in (
         third / "ps2xRecomp/include", third / "ps2xRuntime/include", third / "ps2xIOP/include",

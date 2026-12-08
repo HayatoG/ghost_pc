@@ -2,7 +2,7 @@
 """Comando unico do projeto: python -I tools/make.py <setup|lifter|inventory|gen|diff|build|check> [--source <iso>]
 
 setup  clona/fixa o PS2Recomp e valida o dump
-lifter compila o analisador e o recompilador em build/lifter
+lifter aplica as nossas alteracoes numa copia do PS2Recomp e compila as ferramentas em build/lifter
 inventory analisa o ELF do zero (precisa de GHIDRA_INSTALL_DIR) e mede a cobertura de .text
 gen    levanta o ELF para generated/ duas vezes e compara
 diff   oraculo diferencial (saida 0 completo, 1 divergencia, 2 com lacunas)
@@ -17,6 +17,7 @@ import datetime as dt
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -28,6 +29,7 @@ import check_no_drift  # noqa: E402
 import dump  # noqa: E402
 import generate  # noqa: E402
 import inventory  # noqa: E402
+import patch_lifter  # noqa: E402
 
 log = logging.getLogger("make")
 
@@ -57,14 +59,18 @@ def build_lifter() -> int:
         check=True, capture_output=True, text=True).stdout.strip())
     vcvars = install / "VC/Auxiliary/Build/vcvars64.bat"
     cmake = install / "Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"
-    lock = json.loads((ROOT / "docs/lifter.lock.json").read_text(encoding="utf-8"))
+    source = patch_lifter.stage_lifter(ROOT)
     out = ROOT / "build/lifter"
     out.mkdir(parents=True, exist_ok=True)
+    cache = out / "CMakeCache.txt"
+    if cache.is_file() and source.as_posix() not in cache.read_text(encoding="utf-8", errors="replace"):
+        cache.unlink()  # cache de outra arvore de fontes: o CMake recusaria
+        shutil.rmtree(out / "CMakeFiles", ignore_errors=True)
     script = out / "build.bat"
     commands = [
         "@echo off",
         f'call "{vcvars}" || exit /b 1',
-        f'"{cmake}" -S "{ROOT / lock["path"]}" -B "{out}" -G Ninja -DCMAKE_BUILD_TYPE=Release '
+        f'"{cmake}" -S "{source}" -B "{out}" -G Ninja -DCMAKE_BUILD_TYPE=Release '
         "-DPS2X_BUILD_RUNTIME=OFF -DPS2X_BUILD_TEST=OFF -DPS2X_BUILD_STUDIO=OFF || exit /b 1",
         f'"{cmake}" --build "{out}" --target ps2_recomp ps2_analyzer || exit /b 1',
     ]
