@@ -115,7 +115,8 @@ def load_oracle():
     return run
 
 
-def build(words: list[int], runner: str = "ee_run") -> Path:
+def build(words: list[int], runner: str = "ee_run", emitter: str = "ee_emit", text: str | None = None,
+          include: str = "cases.inc") -> Path:
     OUT.mkdir(parents=True, exist_ok=True)
     lifter = ROOT / "build/lifter"
     third = ROOT / "work/lifter-src"  # PS2Recomp com as nossas alteracoes (make.py lifter)
@@ -128,13 +129,13 @@ def build(words: list[int], runner: str = "ee_run") -> Path:
     install = subprocess.run([str(vswhere), "-latest", "-products", "*", "-property", "installationPath"],
                              check=True, capture_output=True, text=True).stdout.strip()
     flags = "/nologo /std:c++20 /EHsc /O2 /MD /fp:strict /arch:AVX2"
-    (OUT / "words.txt").write_text("".join(f"{w:08x}\n" for w in words), encoding="ascii")
+    (OUT / "words.txt").write_text("".join(f"{w:08x}\n" for w in words) if text is None else text, encoding="ascii")
     script = OUT / "build.bat"
     script.write_text("\n".join([
         "@echo off",
         f'call "{install}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul || exit /b 1',
-        f'cl {flags} {includes} "{ROOT / "tests/differential/ee_emit.cpp"}" /Fe:ee_emit.exe /link {libraries} || exit /b 1',
-        ".\\ee_emit.exe < words.txt > cases.inc || exit /b 1",
+        f'cl {flags} {includes} "{ROOT / f"tests/differential/{emitter}.cpp"}" /Fe:{emitter}.exe /link {libraries} || exit /b 1',
+        f".\\{emitter}.exe < words.txt > {include} || exit /b 1",
         f'cl {flags} {includes} /I. "{ROOT / f"tests/differential/{runner}.cpp"}" /Fe:{runner}.exe || exit /b 1',
     ]) + "\n", encoding="utf-8")
     done = subprocess.run(["cmd", "/c", str(script)], cwd=OUT, capture_output=True, text=True,

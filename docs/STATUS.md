@@ -23,7 +23,7 @@ Ghidra 12.1.4 + ghidra-emotionengine-reloaded 2.1.39, projeto novo; exportador d
 | Marco | Estado |
 |---|---|
 | M0 | em andamento: hashes, ignore, lifter fixado e `make.py check` prontos; **falta o oráculo** |
-| M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; FPU conferida na faixa normal salvo sinal de zero; MMI conferida salvo `PMADDW/PMSUBW`; VU0 conferido na faixa normal, com flags MAC; desvios e VU1 **não medidos** |
+| M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; FPU conferida na faixa normal salvo sinal de zero; MMI conferida salvo `PMADDW/PMSUBW`; VU0 conferido na faixa normal, com flags MAC; desvios sem ligação conferidos; chamadas, saltos indiretos e VU1 **não medidos** |
 | M2–M5 | não iniciados |
 
 ## Conformidade (`make.py diff`, 08/12/2026)
@@ -63,6 +63,10 @@ Restam: sinal de zero em `MAX/MIN` (3) e 1 ULP em `VRSQRT` (2). Flags MAC/status
 `VF00` constante (Q5c): o lifter o gravava (163 escritas no código do jogo); corrigido em `src/lifter/ghost_vf0.h`. Com 4 casos de destino `vf0` (118 codificações, 14 160 vetores): `vf0` alterado em 0; sem a correção o teste acusa os 4. Faixa normal e especiais iguais (5 e 1929).
 Relevantado: digest `838dd22b…`, duas execuções iguais; build e boot seguintes mostram o mesmo menu.
 Não coberto: `LQC2/QMTC2` com `vf0`, inteiros VI, transferências, `LQI/SQI`, `VCALLMS`, registrador R.
+
+### Fluxo de controle (Q11: 66 funções, 2640 vetores, PCSX2 interpretador): **0 divergências**
+Funções inteiras pelo gerador do lifter: desvios condicionais e *likely*, `BC1x`, `J`, laços para trás, `JR $ra`, delay slot que altera operando do desvio ou `$ra`. Uma codificação errada no próprio teste foi acusada (128 divergências), o que mostra que ele enxerga o fluxo.
+Não coberto: `JAL/JALR/B..AL`, `JR` indireto, `BC0x/BC2x`, saída no meio de um laço pedida pelo escalonador.
 
 ## Build (08/12/2026)
 MSVC 2022, 1434 unidades, 0 com `/fp:fast`, 1373 com `/fp:strict`; link concluído (137 MB). Sem LTCG (o `link.exe` estoura a pilha com `/GL`).

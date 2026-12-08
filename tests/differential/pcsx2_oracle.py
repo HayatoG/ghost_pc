@@ -242,7 +242,7 @@ def available() -> bool:
 
 
 def run(root: Path, groups: list[tuple[int, int]], inputs: bytes, timeout: float = 300,
-        build_program=program, out_stride: int = OUT_STRIDE) -> bytes:
+        build_program=program, out_stride: int = OUT_STRIDE, extra=()) -> bytes:
     """Executa o ELF no PCSX2 e devolve a area de saida."""
     source, bios = Path(os.environ["GHOST_PCSX2"]), Path(os.environ["GHOST_BIOS"])
     local = root / "work/pcsx2"
@@ -260,7 +260,7 @@ def run(root: Path, groups: list[tuple[int, int]], inputs: bytes, timeout: float
         SETTINGS.format(bios_dir=bios.parent, bios_name=bios.name, port=PINE_PORT), encoding="utf-8")
     words = build_program(groups)
     image = root / "work/ee_oracle.elf"
-    image.write_bytes(elf([(CODE, struct.pack(f"<{len(words)}I", *words)), (INPUT, inputs)]))
+    image.write_bytes(elf([(CODE, struct.pack(f"<{len(words)}I", *words)), (INPUT, inputs), *extra]))
     total = sum(count for _, count in groups) * out_stride
     with socket.socket() as probe:
         if probe.connect_ex(("127.0.0.1", PINE_PORT)) == 0:
