@@ -204,6 +204,12 @@ def run(root: Path, groups: list[tuple[int, int]], inputs: bytes, timeout: float
     local = root / "work/pcsx2"
     if not (local / "pcsx2-qt.exe").is_file():
         shutil.copytree(source, local, ignore=shutil.ignore_patterns("logs", "cache", "memcards", "sstates", "inis"))
+    # O PCSX2 grava arquivos ao lado da BIOS (.nvm/.mec): ele recebe uma copia, nunca a pasta do usuario.
+    (local / "bios").mkdir(exist_ok=True)
+    for part in bios.parent.glob(bios.stem + ".*"):
+        if not (local / "bios" / part.name).is_file():
+            shutil.copy2(part, local / "bios" / part.name)
+    bios = local / "bios" / bios.name
     (local / "inis").mkdir(exist_ok=True)
     (local / "portable.ini").touch()
     (local / "inis/PCSX2.ini").write_text(
