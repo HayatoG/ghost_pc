@@ -129,6 +129,62 @@ def patch_frame_dump(root: Path, runtime: Path) -> None:
     replace_exact(source, FRAME_ANCHOR, FRAME_ANCHOR + "            ghost_frame::dump(request, frame, *m_backend);" + chr(10))
 
 
+PAD_INCLUDE = '#include "Pad.h"\n'
+PAD_ANCHOR = "            bool usedBackend = false;\n"
+PAD_HOOK = """            if (ghost_pad::scripted())
+            {
+                state = PadInputState{};
+                if (port == 0 && slot == 0)
+                    state.buttons = ghost_pad::buttons(runtime->eeScheduler().currentVSyncTick());
+                useOverride = true;
+            }
+
+"""
+
+
+def patch_pad_script(root: Path, runtime: Path) -> None:
+    """Q10: roteiro de botoes, desligado sem GHOST_PAD_SCRIPT."""
+    shutil.copy2(root / "src/verify/ghost_pad.h", runtime / "include/ghost_pad.h")
+    source = runtime / "src/lib/Kernel/Stubs/Pad.cpp"
+    replace_exact(source, PAD_INCLUDE, PAD_INCLUDE + '#include "ghost_pad.h"' + chr(10))
+    replace_exact(source, PAD_ANCHOR, PAD_HOOK + PAD_ANCHOR)
+
+
+PAD_TABLE_ANCHOR = (
+    "        case 4: // PAD_MODETABLE\n"
+    "            if (index == -1)\n"
+    "            {\n"
+    "                setReturnS32(ctx, 1); // one available mode\n"
+    "            }\n"
+    "            else if (index == 0)\n"
+    "            {\n"
+    "                setReturnS32(ctx, currentId);\n"
+    "            }\n"
+    "            else\n"
+    "            {\n"
+    "                setReturnS32(ctx, 0);\n"
+    "            }\n"
+)
+PAD_TABLE_FIX = (
+    "        case 4: // PAD_MODETABLE\n"
+    "            // DualShock 2: duas entradas fixas, digital e analogico, em qualquer modo atual.\n"
+    "            if (index == -1)\n"
+    "                setReturnS32(ctx, 2);\n"
+    "            else if (index == 0)\n"
+    "                setReturnS32(ctx, kPadTypeDigital);\n"
+    "            else if (index == 1)\n"
+    "                setReturnS32(ctx, kPadTypeDualShock);\n"
+    "            else\n"
+    "                setReturnS32(ctx, 0);\n"
+)
+
+
+def patch_pad_mode_table(runtime: Path) -> None:
+    """O runtime listava so' o modo atual; o jogo nao achava o analogico (7) e ignorava os botoes.
+    Referencia: PCSX2 2.8.2 com o PADMAN do disco informa 2 modos, [4, 7]."""
+    replace_exact(runtime / "src/lib/Kernel/Stubs/Pad.cpp", PAD_TABLE_ANCHOR, PAD_TABLE_FIX)
+
+
 def stage_lifter(root: Path) -> Path:
     source = copy_upstream(root, "lifter-src")
     library = source / "ps2xRecomp/src/lib"

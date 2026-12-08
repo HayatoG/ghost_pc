@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comando unico do projeto: python -I tools/make.py <setup|lifter|inventory|gen|diff|build|run|verify|frame|check> [--source <iso>] [--seconds N] [--samples N]
+"""Comando unico do projeto: python -I tools/make.py <setup|lifter|inventory|gen|diff|build|run|verify|frame|check> [--source <iso>] [--seconds N] [--samples N] [--pad <roteiro>]
 
 setup  clona/fixa o PS2Recomp e valida o dump
 lifter aplica as nossas alteracoes numa copia do PS2Recomp e compila as ferramentas em build/lifter
@@ -33,6 +33,7 @@ import compare_frame  # noqa: E402
 import dump  # noqa: E402
 import generate  # noqa: E402
 import inventory  # noqa: E402
+import pad_script  # noqa: E402
 import patch_lifter  # noqa: E402
 import run_game  # noqa: E402
 import verify_functions  # noqa: E402
@@ -108,8 +109,13 @@ def main() -> int:
     parser.add_argument("--source", help="ISO original do jogo")
     parser.add_argument("--seconds", type=float, default=30, help="duracao dos alvos run, verify e frame")
     parser.add_argument("--samples", type=int, default=100, help="funcoes a capturar no alvo verify")
+    parser.add_argument("--pad", type=Path, help="roteiro de botoes por tick de vsync (alvos run e verify)")
     args = parser.parse_args()
     (ROOT / "logs").mkdir(exist_ok=True)
+    if args.pad:
+        os.environ["GHOST_PAD_SCRIPT"] = str(pad_script.compile_script(args.pad.resolve(), ROOT / "work/pad.txt"))
+    else:
+        os.environ.pop("GHOST_PAD_SCRIPT", None)
     stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[logging.StreamHandler(), logging.FileHandler(

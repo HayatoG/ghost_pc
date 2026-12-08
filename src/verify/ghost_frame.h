@@ -1,5 +1,6 @@
 // Q9: grava o quadro apresentado e a VRAM do port para comparar com a referencia (tools/compare_frame.py).
 // Desligada sem GHOST_FRAME_DUMP. Regrava o mesmo arquivo a cada ~2 s de jogo; vale o ultimo.
+// Com GHOST_FRAME_KEEP guarda um arquivo por captura (<destino>.<tick>), para ver a sequencia de telas.
 //
 // Formato (little-endian): "GFD1", pmode, smode2, dispfb1, display1, dispfb2, display2, tick (u64 cada),
 // largura, altura, bytes de VRAM (u32 cada), quadro RGBA (largura x altura), VRAM crua.
@@ -46,6 +47,8 @@ namespace ghost_frame
             out.write(reinterpret_cast<const char *>(vram.data()), vram.size());
         }
         std::error_code ignored;
-        std::filesystem::rename(temporary, target, ignored);
+        static const bool keep = std::getenv("GHOST_FRAME_KEEP") != nullptr;
+        const std::string final = keep ? std::string(target) + "." + std::to_string(request.vsyncTick) : std::string(target);
+        std::filesystem::rename(temporary, final, ignored);
     }
 }

@@ -98,6 +98,11 @@ Menu de idioma, 639×511: quadro apresentado pelo port × framebuffer na VRAM de
 As diferenças se concentram em bordas e texturas; o fundo liso é igual. Deslocar 1 pixel inteiro não resolve (medido em linhas alternadas).
 Não coberto: DISPFB da referência (suposto igual ao do port), alfa, saída de vídeo, outras telas.
 
+## Entrada e telas seguintes (Q10, 08/12/2026)
+`--pad <roteiro>`: botões do controle 1 por tick de vsync do guest (`tests/pads/`); teclado e gamepad do host são ignorados.
+O jogo descartava os botões: só aceita o pacote `0x73` (`0x101E30`) e o runtime listava um único modo de pad. PCSX2 2.8.2 com o PADMAN do disco: 2 modos `[4, 7]`; corrigido por alteração ancorada (`patch_pad_mode_table`).
+Com `CROSS` a cada 300 ticks: idioma → carga do memory card → logos → abertura → **título** ("Press START"); 0 alvos ausentes e 0 syscalls desconhecidas. Telas vistas, não comparadas com referência.
+
 ## Desconhecidos abertos
 - U2: alvos reais dos 4546 saltos indiretos (só aparecem em execução).
 - U3: stubs (53 de syscall por nome do exportador + 115 do SDK por assinatura) substituem código do jogo pelo HLE do runtime; sem prova de equivalência.

@@ -22,7 +22,10 @@ class AnchorTest(unittest.TestCase):
         macros = (upstream / "ps2xRuntime/include/ps2_runtime_macros.h").read_text(encoding="utf-8")
         memory = (upstream / "ps2xRuntime/src/lib/ps2_memory.cpp").read_text(encoding="utf-8")
         runtime = (upstream / "ps2xRuntime/src/lib/ps2_runtime.cpp").read_text(encoding="utf-8")
-        for text, anchor in ((generator, patch_lifter.HOOK_ANCHOR), (generator, patch_lifter.INCLUDE_ANCHOR),
+        pad = (upstream / "ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp").read_text(encoding="utf-8")
+        for text, anchor in ((pad, patch_lifter.PAD_INCLUDE), (pad, patch_lifter.PAD_ANCHOR),
+                             (pad, patch_lifter.PAD_TABLE_ANCHOR),
+                             (generator, patch_lifter.HOOK_ANCHOR), (generator, patch_lifter.INCLUDE_ANCHOR),
                              (generator, patch_lifter.VU_ANCHOR),
                              (runtime, patch_lifter.GAME_THREAD), (runtime, patch_lifter.RUNTIME_INCLUDE),
                              (macros, patch_lifter.MACROS_END), (memory, patch_lifter.EMPTY_CHAIN_ANCHOR),
