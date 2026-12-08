@@ -23,19 +23,27 @@ Ghidra 12.1.4 + ghidra-emotionengine-reloaded 2.1.39, projeto novo; exportador d
 | Marco | Estado |
 |---|---|
 | M0 | em andamento: hashes, ignore, lifter fixado e `make.py check` prontos; **falta o oráculo** |
-| M1 | parcial: cobertura de funções ok; ULA inteira de 32 bits conferida; resto **não medido** |
+| M1 | parcial: cobertura de funções ok; ULA e memória inteiras conferidas; desvios, FPU, MMI e VU **não medidos** |
 | M2–M5 | não iniciados |
 
 ## Conformidade (`make.py diff`, 08/12/2026)
-C++ do lifter compilado com `/fp:strict` x Unicorn 2.1.2 MIPS32: 82 codificações, 26 109 vetores, **0 divergências**. Sensibilidade conferida: referência trocada de `addu` para `subu` acusa 299.
-Loads/stores de até 32 bits (inclui `LWL/LWR/SWL/SWR`): 120 codificações, 5 400 vetores, **0 divergências** (registrador e janela de 16 bytes).
-**Não coberto:** operações `d*`, operandos de 64 bits, `LD/SD/LQ/SQ/LDL/LDR/SDL/SDR`, endereços especiais, desvios, MULT com `rd`, `*1`, divisão por zero, `INT_MIN/-1`, estouro, FPU, MMI, VU0, VU1.
+C++ do lifter compilado com `/fp:strict`. Todos com **0 divergências**:
+
+| Oráculo | Referência | Codificações | Vetores |
+|---|---|---:|---:|
+| ULA 32 bits | Unicorn 2.1.2 MIPS32 | 82 | 26 109 |
+| Memória até 32 bits | Unicorn 2.1.2 MIPS32 | 120 | 5 400 |
+| ULA 64 bits, divisão por zero, `INT_MIN/-1` | PCSX2 2.8.2 interpretador | 123 | 34 503 |
+| Memória até 64 bits (`LD/SD/LDL/LDR/SDL/SDR/LWU`) | PCSX2 2.8.2 interpretador | 216 | 5 400 |
+
+Sensibilidade conferida com erro injetado (Unicorn: 299 acusados; PCSX2: 288). O PCSX2 é emulador, não hardware.
+**Não coberto:** desvios e saltos, `LQ/SQ`, parte alta de 128 bits, estouro de `ADD/SUB/ADDI`, MULT com `rd`, `*1`, endereços especiais, FPU, MMI, VU0, VU1.
 
 ## Desconhecidos abertos
 - U2: alvos reais dos 4546 saltos indiretos (só aparecem em execução).
 - U3: 53 stubs do TOML são classificados por nome; sem prova de equivalência.
-- U4: referência para 64 bits (o modo MIPS64 do Unicorn 2.1.2 neste host levanta exceção 12 em qualquer instrução).
-- U1: qual referência independente cobre as instruções específicas do R5900 (MMI, FPU não-IEEE) e as VUs.
+- U5: o PCSX2 para em `SUB` com `rt = 0x80000000` mesmo sem estouro matemático; comportamento no PS2 não verificado.
+- U1: quanto o PCSX2 reproduz o FPU não-IEEE e as VUs do R5900 (sem PS2 real para conferir).
 
 ## Item atual
 Ver `QUEUE.md`.

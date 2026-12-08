@@ -8,13 +8,18 @@ import subprocess
 from pathlib import Path
 
 FAST_LINE = "/fp:fast # fast math (graphics friendly)"
+# Extensoes GCC/Clang que o MSVC nao aceita no lifter fixado: (arquivo, texto, troca, ocorrencias esperadas).
+MSVC_FIXES = [
+    ("src/lib/gs/gs_cpu_backend.cpp", "__attribute__((always_inline)) inline", "__forceinline", 8),
+    ("src/lib/gs/ps2_gs_memory.cpp", "__attribute__((flatten)) ", "", 2),
+]
 JOBS = 8  # cada cl.exe de um lote grande passa de 1 GB de RAM
 
 
-def replace_once(path: Path, old: str, new: str) -> None:
+def replace_exact(path: Path, old: str, new: str, expected: int = 1) -> None:
     text = path.read_text(encoding="utf-8")
-    if (count := text.count(old)) != 1:
-        raise ValueError(f"{path}: esperava 1 ocorrencia de '{old}', achei {count}")
+    if (count := text.count(old)) != expected:
+        raise ValueError(f"{path}: esperava {expected} ocorrencia(s) de '{old}', achei {count}")
     path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
 
 
@@ -25,7 +30,9 @@ def stage(root: Path) -> Path:
     shutil.rmtree(source, ignore_errors=True)
     shutil.copytree(root / lock["path"], source, ignore=shutil.ignore_patterns(".git"))
     runtime = source / "ps2xRuntime"
-    replace_once(runtime / "cmake/ReleaseMode.cmake", FAST_LINE, "/fp:strict")
+    replace_exact(runtime / "cmake/ReleaseMode.cmake", FAST_LINE, "/fp:strict")
+    for name, old, new, expected in MSVC_FIXES:
+        replace_exact(runtime / name, old, new, expected)
     generated = root / "generated"
     if not (generated / "register_functions.cpp").is_file():
         raise RuntimeError("generated/ vazio: rode `make.py gen`")

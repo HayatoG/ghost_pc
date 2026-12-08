@@ -9,12 +9,12 @@ import build_runtime  # noqa: E402
 
 
 class BuildRuntimeTest(unittest.TestCase):
-    def test_replace_once_refuses_wrong_count(self):
+    def test_replace_exact_refuses_wrong_count(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "f"
             path.write_text("a a", encoding="utf-8")
             with self.assertRaises(ValueError):
-                build_runtime.replace_once(path, "a", "b")
+                build_runtime.replace_exact(path, "a", "b")
             self.assertEqual(path.read_text(encoding="utf-8"), "a a")
 
     def test_float_flags_are_counted(self):

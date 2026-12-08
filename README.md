@@ -19,4 +19,6 @@ python -I tools/make.py diff                               # oráculo diferencia
 python -I tools/make.py check                              # gates
 ```
 
+Os oráculos do PCSX2 usam `GHOST_PCSX2` (pasta do emulador, copiada para `work/`) e `GHOST_BIOS` (a sua BIOS).
+
 Estado e fila: `docs/STATUS.md`, `docs/QUEUE.md`. Regras: `AGENTS.md`. Licença: GPL-3.0 (usa o PS2Recomp).
