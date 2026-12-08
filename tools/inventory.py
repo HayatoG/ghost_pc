@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -68,14 +69,21 @@ def run(root: Path, source: Path, log_path: Path) -> dict:
     lock = json.loads((root / "docs/lifter.lock.json").read_text(encoding="utf-8"))
     toml, table = work / "recomp/ghost.toml", work / "recomp/functions.csv"
     toml.parent.mkdir(exist_ok=True)
+    # O .bat do Ghidra quebra o argumento no ';': junta os dois scripts numa pasta so.
+    scripts = work / "scripts"
+    shutil.rmtree(scripts, ignore_errors=True)
+    shutil.copytree(root / lock["path"] / "ps2xRecomp/tools/ghidra", scripts)
+    shutil.copy2(root / "tools/ghidra/CreateGapFunctions.java", scripts)
     command = [
         str(Path(ghidra) / "support/analyzeHeadless.bat"), str(project), "ghost",
         "-import", str(elf), "-processor", LANGUAGE,
-        "-scriptPath", str(root / lock["path"] / "ps2xRecomp/tools/ghidra"),
+        "-scriptPath", str(scripts),
+        "-postScript", "CreateGapFunctions.java",
         "-postScript", "ExportPS2Functions.java", str(toml), str(table),
     ]
     with log_path.open("w", encoding="utf-8") as stream:
-        subprocess.run(command, check=True, stdout=stream, stderr=subprocess.STDOUT)
+        subprocess.run(command, check=True, stdin=subprocess.DEVNULL, timeout=1800,
+                       stdout=stream, stderr=subprocess.STDOUT)
     if not table.is_file():  # analyzeHeadless sai com 0 mesmo se o script falhar
         raise RuntimeError(f"exportacao nao gerou {table}; ver {log_path}")
     with table.open(encoding="utf-8") as stream:
@@ -83,5 +91,11 @@ def run(root: Path, source: Path, log_path: Path) -> dict:
     base, text = section(elf.read_bytes(), ".text")
     report = coverage([(int(r["Start"], 16), int(r["End"], 16)) for r in rows], base, text)
     report["csv_records"] = len(rows)
+    summary = re.search(r"GAPSUMMARY created=(\d+) uncovered_nonzero_bytes=(\d+)",
+                        log_path.read_text(encoding="utf-8", errors="replace"))
+    if not summary:
+        raise RuntimeError(f"CreateGapFunctions.java nao relatou; ver {log_path}")
+    report["gap_functions_created"] = int(summary[1])
+    report["outside_function_bodies_nonzero_bytes"] = int(summary[2])
     (work / "recomp/inventory.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report
