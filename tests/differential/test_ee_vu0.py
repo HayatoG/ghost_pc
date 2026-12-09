@@ -3,7 +3,7 @@
 
 Mesmas classes da FPU: "normal" (operandos e resultado esperado normais ou zero, sem saturacao) e "special".
 Compara vf destino, ACC, Q e flags de clip; nas operacoes FMAC compara tambem MAC e status (Z S U O e sticky).
-NAO COBERTO: inteiros VI, transferencias, LQI/SQI, VCALLMS, registrador R. Saida 0/1/2 como os demais.
+NAO COBERTO: inteiros VI, transferencias (inclusive CTC2/CFC2 do R), LQI/SQI, VCALLMS. Saida 0/1/2 como os demais.
 """
 from __future__ import annotations
 
@@ -55,6 +55,11 @@ def instructions() -> list[tuple[str, int]]:
     # destino vf0: so' flags; o registrador constante nao pode mudar
     out += [("vsub>vf0", upper(0x2C, XYZW, 2, 1, 0)), ("vsubx>vf0", upper(0x04, XYZW, 2, 1, 0)),
             ("vadd.c>vf0", upper(0x28, 0xC, 2, 1, 0)), ("vmove>vf0", extended(0x30, XYZW, 0, 1))]
+    # gerador aleatorio: o registrador R passa de um caso ao seguinte nos dois lados, nesta ordem
+    out += [("vrinit", extended(0x42, 0, 0, 1)), ("vrnext", extended(0x40, XYZW, 3, 0)),
+            ("vrxor", extended(0x43, 2, 0, 1)), ("vrget", extended(0x41, XYZW, 3, 0)),
+            ("vrnext.5", extended(0x40, 0x5, 3, 0)), ("vrnext>vf0", extended(0x40, XYZW, 0, 0)),
+            ("vrget.b", extended(0x41, XYZW, 3, 0))]
     return out
 
 
@@ -108,9 +113,10 @@ def main() -> int:
         entry = report.setdefault(name, {"normal": 0, "normal_1ulp": 0, "special": 0,
                                           "flags_normal": 0, "flags_special": 0})
         if mine != wanted:
-            raw_operands = name.startswith(("vitof", "vmove", "vmr32"))
+            raw_operands = name.startswith(("vitof", "vmove", "vmr32", "vrinit", "vrnext", "vrget", "vrxor"))
             operands = [] if raw_operands else values[0:8] + values[12:18]
-            kind = "special" if any(map(special, operands + wanted[:9])) else "normal"
+            raw_result = name.startswith(("vrinit", "vrnext", "vrget", "vrxor"))
+            kind = "special" if not raw_result and any(map(special, operands + wanted[:9])) else "normal"
             entry[kind] += 1
             if kind == "normal" and all(abs(a - b) <= 1 for a, b in zip(mine, wanted)):
                 entry["normal_1ulp"] += 1

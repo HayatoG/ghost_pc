@@ -25,7 +25,7 @@ namespace ghost_verify
     constexpr uint32_t kPage = 4096;
     constexpr uint32_t kRamPages = 0x02000000u / kPage;
     constexpr uint32_t kSprPages = 0x4000u / kPage;
-    constexpr uint32_t kStateBytes = 1296;
+    constexpr uint32_t kStateBytes = 1312;
     constexpr int kAttempts = 3; // tentativas por funcao antes de desistir dela
 
     struct State
@@ -110,6 +110,8 @@ namespace ghost_verify
             const uint32_t value = ctx.vi[index];
             put(1232 + index * 4, &value, 4);
         }
+        const uint32_t random = static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_castps_si128(ctx.vu0_r)));
+        put(1296, &random, 4);
         // vi0 e' sempre zero: a posicao dele leva o bit EIE do Status (rotinas DI/EI o leem).
         const uint32_t eie = ctx.cop0_status & 0x10000u;
         put(1232, &eie, 4);

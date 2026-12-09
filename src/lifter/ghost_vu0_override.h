@@ -54,6 +54,11 @@ namespace ps2recomp
         case 0x38: return "ghost_vu0::vdiv(ctx, " + fs + ", " + fsf + ", " + ft + ", " + ftf + ");";
         case 0x39: return "ghost_vu0::vsqrt(ctx, " + ft + ", " + ftf + ");";
         case 0x3A: return "ghost_vu0::vrsqrt(ctx, " + fs + ", " + fsf + ", " + ft + ", " + ftf + ");";
+        // gerador aleatorio: o lifter fixado nao gravava o destino do VRNEXT
+        case 0x40: return "ghost_vu0::vrnext(ctx, " + ft + ", " + std::to_string((raw >> 21) & 0xF) + ");";
+        case 0x41: return "ghost_vu0::vrget(ctx, " + ft + ", " + std::to_string((raw >> 21) & 0xF) + ");";
+        case 0x42: return "ghost_vu0::vrinit(ctx, " + fs + ", " + fsf + ");";
+        case 0x43: return "ghost_vu0::vrxor(ctx, " + fs + ", " + fsf + ");";
         default: return {};
         }
     }

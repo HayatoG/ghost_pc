@@ -26,6 +26,45 @@ namespace ghost_vu0
     {
         ctx->vu0_q = ps2_frsqrt(lane(ctx, fs, fsf), lane(ctx, ft, ftf));
     }
+    // Registrador R do gerador aleatorio: 23 bits, sempre lido como 0x3F800000 | R (1.0 <= v < 2.0).
+    // Guardado cru na lane 0 de vu0_r (e' o que CTC2/CFC2 $vi20 escrevem e leem).
+    inline uint32_t r_value(const R5900Context *ctx)
+    {
+        const uint32_t raw = static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_castps_si128(ctx->vu0_r)));
+        return 0x3F800000u | (raw & 0x7FFFFFu);
+    }
+    inline void set_r(R5900Context *ctx, uint32_t value)
+    {
+        ctx->vu0_r = _mm_castsi128_ps(_mm_set1_epi32(static_cast<int>(0x3F800000u | (value & 0x7FFFFFu))));
+    }
+    // mask: 8=x 4=y 2=z 1=w. vf0 e' constante.
+    inline void write_r(R5900Context *ctx, unsigned ft, unsigned mask)
+    {
+        if (ft == 0)
+            return;
+        alignas(16) uint32_t bits[4];
+        _mm_store_si128(reinterpret_cast<__m128i *>(bits), _mm_castps_si128(ctx->vu0_vf[ft]));
+        for (unsigned index = 0; index < 4; ++index)
+            if ((mask >> (3 - index)) & 1u)
+                bits[index] = r_value(ctx);
+        ctx->vu0_vf[ft] = _mm_castsi128_ps(_mm_load_si128(reinterpret_cast<const __m128i *>(bits)));
+    }
+    inline uint32_t lane_bits(const R5900Context *ctx, unsigned reg, unsigned index)
+    {
+        alignas(16) uint32_t bits[4];
+        _mm_store_si128(reinterpret_cast<__m128i *>(bits), _mm_castps_si128(ctx->vu0_vf[reg]));
+        return bits[index];
+    }
+    inline void vrinit(R5900Context *ctx, unsigned fs, unsigned fsf) { set_r(ctx, lane_bits(ctx, fs, fsf)); }
+    inline void vrxor(R5900Context *ctx, unsigned fs, unsigned fsf) { set_r(ctx, r_value(ctx) ^ lane_bits(ctx, fs, fsf)); }
+    inline void vrget(R5900Context *ctx, unsigned ft, unsigned mask) { write_r(ctx, ft, mask); }
+    // Avanca o registrador de deslocamento realimentado (bits 4 e 22) e grava o novo valor.
+    inline void vrnext(R5900Context *ctx, unsigned ft, unsigned mask)
+    {
+        const uint32_t r = r_value(ctx);
+        set_r(ctx, (r << 1) | (((r >> 4) ^ (r >> 22)) & 1u));
+        write_r(ctx, ft, mask);
+    }
     // CLIPw.xyz: para cada eixo, bit par = acima de +|w|, bit impar = abaixo de -|w|; historico de 4 pontos.
     inline void vclip(R5900Context *ctx, unsigned fs, unsigned ft)
     {

@@ -26,7 +26,7 @@ import run_game  # noqa: E402
 
 PAGE, RAM_SIZE, RAM_PAGES, SPR_PAGES = 4096, 0x02000000, 0x02000000 // 4096, 4
 SPR_ADDRESS, LOW = 0x70000000, 0x00100000
-STATE_BYTES = 1296
+STATE_BYTES = 1312
 EIE_OFFSET = 1232  # posicao do vi0 (sempre zero): bit EIE do Status na captura
 HARNESS, STUB, MAILBOX = 0x000C0000, 0x000C0800, 0x000D0000
 GO, DONE, STATE_IN, STATE_OUT = MAILBOX, MAILBOX + 8, MAILBOX + 0x1000, MAILBOX + 0x2000
@@ -115,7 +115,7 @@ def loader() -> list[int]:
              pcsx2_oracle.vu_special(0x2A, 0xF, 5, 1), nop_vu, nop_vu, nop_vu]   # vmula ACC = vf1 * vf5
     for index in range(1, 16):
         code += [_i(lw, AT, K0, base + 1232 + index * 4), _cop2(6, K0, index)]
-    for offset, register in ((1224, 16), (1228, 18), (1216, 21), (1212, 22)):
+    for offset, register in ((1224, 16), (1228, 18), (1216, 21), (1212, 22), (1296, 20)):
         code += [_i(lw, AT, K0, base + offset), _cop2(6, K0, register)]
     code += [_i(lqc2, AT, n, base + 512 + n * 16) for n in range(1, 32)]
     code += [_i(lwc1, AT, 0, base + 1208), _i(0x0F, 0, K0, 0x3F80), 0x44800000 | (K0 << 16) | (1 << 11),
@@ -143,7 +143,7 @@ def saver() -> list[int]:
     code += [_i(swc1, K0, n, base + 1040 + n * 4) for n in range(32)]
     code += [0x44800000, NOP, _fpu(0x1C, 0, 0, 1), NOP, _i(swc1, K0, 1, base + 1208)]  # madd.s f1 = ACC + 0*0
     code += [_i(sqc2, K0, n, base + 512 + n * 16) for n in range(32)]
-    for offset, register in ((1212, 22), (1216, 21), (1220, 17), (1224, 16), (1228, 18)):
+    for offset, register in ((1212, 22), (1216, 21), (1220, 17), (1224, 16), (1228, 18), (1296, 20)):
         code += [_cop2(2, AT, register), NOP, _i(sw, K0, AT, base + offset)]
     for index in range(16):
         code += [_cop2(2, AT, index), NOP, _i(sw, K0, AT, base + 1232 + index * 4)]
@@ -229,6 +229,7 @@ def compare_state(entry: bytes, port: bytes, oracle: bytes) -> list[str]:
                                ("sa", 1200, 4), ("f_acc", 1208, 4), ("q", 1212, 4), ("clip", 1228, 4),
                                ("vu_acc", 1024, 16)):
         check(name, offset, size)
+    check("R", 1296, 4, 0x7FFFFF)
     check("fcr31.c", 1204, 4, 0x00800000)
     for n in range(32):
         check(f"f{n}", 1040 + n * 4, 4)
