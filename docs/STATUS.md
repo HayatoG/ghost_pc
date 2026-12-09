@@ -37,7 +37,7 @@ C++ do lifter compilado com `/fp:strict`. Todos com **0 divergências**:
 | Memória até 64 bits (`LD/SD/LDL/LDR/SDL/SDR/LWU`) | PCSX2 2.8.2 interpretador | 216 | 5 400 |
 
 Sensibilidade conferida com erro injetado (Unicorn: 299 acusados; PCSX2: 288). O PCSX2 é emulador, não hardware.
-**Não coberto:** desvios e saltos, `LQ/SQ`, parte alta de 128 bits, estouro de `ADD/SUB/ADDI`, MULT com `rd`, `*1`, endereços especiais, VU1.
+**Não coberto:** desvios e saltos, parte alta de 128 bits (`LQ/SQ`: só a metade baixa), estouro de `ADD/SUB/ADDI`, MULT com `rd`, `*1`, endereços especiais, VU1.
 
 ### FPU (24 codificações, 15 744 vetores, PCSX2 interpretador): **com divergências**
 | C++ levantado rodando com | Faixa normal | das quais 1 ULP | Especiais* | Só flags do FCR31 |
@@ -61,7 +61,7 @@ Restam: sinal de zero em `MAX/MIN` (3) e 1 ULP em `VRSQRT` (2). Flags MAC/status
 `OPMULA/OPMSUB` preservam os bits de `w` da MAC anterior (comportamento observado no PCSX2). 13 902 chamadas no código do jogo; digest `b476c998…`; boot de 60 s com captura idêntica byte a byte à anterior.
 `VF00` constante (Q5c): o lifter o gravava (163 escritas no código do jogo); corrigido em `src/lifter/ghost_vf0.h`. Com 4 casos de destino `vf0` (118 codificações, 14 160 vetores): `vf0` alterado em 0; sem a correção o teste acusa os 4. Faixa normal e especiais iguais (5 e 1929).
 Relevantado: digest `838dd22b…`, duas execuções iguais; build e boot seguintes mostram o mesmo menu.
-Não coberto: `LQC2/QMTC2` com `vf0`, inteiros VI, transferências, `LQI/SQI`, `VCALLMS`, registrador R.
+Não coberto: `LQC2/QMTC2` com `vf0`, inteiros VI, transferências, `LQI/SQI`, `VCALLMS`, `CTC2/CFC2` do R (gerador `VR*` coberto; ver Q-C).
 
 ### Fluxo de controle (Q11: 66 funções, 2640 vetores, PCSX2 interpretador): **0 divergências**
 Funções inteiras pelo gerador do lifter: desvios condicionais e *likely*, `BC1x`, `J`, laços para trás, `JR $ra`, delay slot que altera operando do desvio ou `$ra`. Uma codificação errada no próprio teste foi acusada (128 divergências), o que mostra que ele enxerga o fluxo.
