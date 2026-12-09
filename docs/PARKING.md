@@ -7,3 +7,4 @@
 - `Pad.cpp`: o runtime dá o controle 2 como conectado quando o jogo o abre; no PCSX2 padrão ele está desconectado.
 - `Pad.cpp` `scePadInfoMode` caso 3 (`CUROFFS`) devolve 0 também em modo analógico; não medido, o jogo não consulta.
 - `build_runtime.stage` recria `work/runtime-src` e força rebuild completo (~18 min); preservar arquivos iguais daria build incremental.
+- Execução ficou em ~20 ticks/s de média no caminho do `NEW GAME` (50 Hz é o alvo); desempenho não investigado.

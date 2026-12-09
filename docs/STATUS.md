@@ -50,7 +50,6 @@ Restantes na faixa normal com truncamento: `MAX/MIN` entre `+0` e `-0` (2) e `SQ
 
 ### MMI (126 codificações, 12 600 vetores, PCSX2 interpretador)
 Lifter original: **34 instruções divergiam** (7 usadas pelo jogo). Com `src/ee/ghost_mmi.h` (Q5b): **2 divergem**, `PMADDW` e `PMSUBW`, nenhuma no `.text` do jogo.
-Relevantado em 08/12/2026: 42 350 arquivos, duas execuções iguais.
 
 ### VU0 macro (114 codificações, 13 680 vetores, PCSX2 interpretador)
 | | Faixa normal | Especiais |
@@ -102,6 +101,8 @@ Não coberto: DISPFB da referência (suposto igual ao do port), alfa, saída de 
 `--pad <roteiro>`: botões do controle 1 por tick de vsync do guest (`tests/pads/`); teclado e gamepad do host são ignorados.
 O jogo descartava os botões: só aceita o pacote `0x73` (`0x101E30`) e o runtime listava um único modo de pad. PCSX2 2.8.2 com o PADMAN do disco: 2 modos `[4, 7]`; corrigido por alteração ancorada (`patch_pad_mode_table`).
 Com `CROSS` a cada 300 ticks: idioma → carga do memory card → logos → abertura → **título** ("Press START"); 0 alvos ausentes e 0 syscalls desconhecidas. Telas vistas, não comparadas com referência.
+`NEW GAME` (`tests/pads/new_game.pad`) travava no vídeo com chamada nula em `0x192E20`: o HLE punha descritores RPC falsos em `0x01F10000`, o jogo os sobrescrevia e 8 KB iam para `0x80362A23`. Pools movidos para a área do kernel (`patch_hle_pools`).
+Depois: vídeo completo e **primeira missão em 3D** (480 s de execução, 0 alvos ausentes). Controle na missão não testado.
 
 ## Desconhecidos abertos
 - U2: alvos reais dos 4546 saltos indiretos (só aparecem em execução).

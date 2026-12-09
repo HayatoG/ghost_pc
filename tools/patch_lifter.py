@@ -185,6 +185,25 @@ def patch_pad_mode_table(runtime: Path) -> None:
     replace_exact(runtime / "src/lib/Kernel/Stubs/Pad.cpp", PAD_TABLE_ANCHOR, PAD_TABLE_FIX)
 
 
+# Areas que o HLE usa dentro da RAM do guest: (nome, endereco original, novo). Os originais ficam na memoria
+# do jogo; os novos ficam na area do kernel (abaixo de 0x00100000), que o jogo nao usa.
+HLE_POOLS = [("kRpcPacketPoolBase", "0x01F00000", "0x00080000"),
+             ("kRpcServerPoolBase", "0x01F10000", "0x00090000"),
+             ("kTlsPoolBase", "0x01F20000", "0x000A0000"),
+             ("kBootModePoolBase", "0x01F30000", "0x000B0000")]
+HLE_POOL_HEADER = "src/lib/Kernel/Syscalls/Helpers/State.h"
+
+
+def pool_line(name: str, address: str) -> str:
+    return f"static constexpr uint32_t {name} = {address};"
+
+
+def patch_hle_pools(runtime: Path) -> None:
+    """O jogo sobrescrevia um descritor RPC falso em 0x01F10280 e o HLE copiava 8 KB para o lixo lido dali."""
+    for name, old, new in HLE_POOLS:
+        replace_exact(runtime / HLE_POOL_HEADER, pool_line(name, old), pool_line(name, new))
+
+
 def stage_lifter(root: Path) -> Path:
     source = copy_upstream(root, "lifter-src")
     library = source / "ps2xRecomp/src/lib"

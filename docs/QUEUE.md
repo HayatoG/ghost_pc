@@ -16,5 +16,5 @@ Proposta do agente sob o `/goal` do dono (08/12/2026); o dono pode reordenar. Ca
 - [ ] Q7b (parcial: faixa normal sem diferença; 57 casos especiais sem referência forte). Flags MAC/status do VU0: o jogo as lê (`CFC2`) e o lifter não as calcula. **Gate:** `test_ee_vu0.py` sem diferença de flags nas operações usadas.
 - [x] Q8 (por função, decisão Q-B; `make.py verify`; lockstep entre threads fora do escopo). `--verify N` lockstep na abertura. **Gate:** 0 divergências não contadas.
 - [x] Q9. Primeiro quadro 1× comparado com referência. **Gate:** métrica registrada (`make.py frame`; há diferenças, ver `STATUS.md`).
-- [ ] Q10. Repetir Q7–Q9 expandindo: menu, título, primeira fase, depois áudio, controles e saves. (Em andamento: título alcançado com roteiro de pad.)
+- [ ] Q10. Repetir Q7–Q9 expandindo: menu, título, primeira fase, depois áudio, controles e saves. (Em andamento: primeira missão alcançada por `NEW GAME`; faltam controle na missão, comparação com referência, áudio e saves.)
 - [x] Q11. (Adiantado enquanto Q8 aguarda a Q-B.) Oráculo de desvios, saltos, delay slot e likely (fora do escopo do Q4). **Gate:** vetores contra o PCSX2, divergências contadas.

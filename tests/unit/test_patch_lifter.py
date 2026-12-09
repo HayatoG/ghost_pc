@@ -36,6 +36,18 @@ class AnchorTest(unittest.TestCase):
             self.assertEqual(text.count(anchor), 1, anchor)
 
 
+@unittest.skipUnless((ROOT / LOCK["path"]).is_dir(), "lifter nao clonado")
+class HlePoolTest(unittest.TestCase):
+    def test_pools_leave_the_game_memory(self):
+        header = (ROOT / LOCK["path"] / "ps2xRuntime" / patch_lifter.HLE_POOL_HEADER).read_text(encoding="utf-8")
+        for name, old, new in patch_lifter.HLE_POOLS:
+            self.assertEqual(header.count(patch_lifter.pool_line(name, old)), 1, name)
+            # 0x00100000 e' a base do ELF; 0x00011F80 e' a tabela de syscalls do HLE.
+            self.assertTrue(0x20000 <= int(new, 16) and int(new, 16) + 0x10000 <= 0x100000, name)
+        starts = sorted(int(new, 16) for _, _, new in patch_lifter.HLE_POOLS)
+        self.assertTrue(all(b - a >= 0x10000 for a, b in zip(starts, starts[1:])))
+
+
 class ReplaceTest(unittest.TestCase):
     def test_wrong_count_fails_without_writing(self):
         with tempfile.TemporaryDirectory() as folder:
