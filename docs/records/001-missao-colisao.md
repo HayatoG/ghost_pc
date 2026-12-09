@@ -37,5 +37,9 @@ endereço desalinhado, e o raio testava um ponto errado.
 Correção: `patch_quad_alignment` em `tools/patch_lifter.py`. Oráculo PCSX2 de memória, agora com `LQ/SQ`: 723 de 6200
 vetores divergiam antes, 0 depois. `LQC2/SQC2` não têm vetor próprio: usam o mesmo acesso.
 
+## Depois da correção
+Port reconstruído, mesmo roteiro por 700 s (chegou ao tick 10394): execução limpa, mas **o cenário ainda some**
+quando a jogabilidade começa (perto do tick 9990). `CONTINUE/EXIT` não foi observado até ali (nem descartado).
+
 ## Próximo passo
-Reconstruir o port, repetir o roteiro da missão e o `verify`, e ver o que resta.
+Repetir o `verify` a partir do tick 9900 e ver o que ainda diverge.

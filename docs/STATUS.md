@@ -104,7 +104,7 @@ Com `CROSS` a cada 300 ticks: idioma → carga do memory card → logos → aber
 Depois: vídeo completo e cenas da primeira missão em 3D (0 alvos ausentes). **Com o controle do jogador, o cenário some e vem `CONTINUE`/`EXIT` sozinho** (sem nenhum botão); causa não medida (ver U10).
 
 ## Desconhecidos abertos
-- U10: o cenário some na jogabilidade da primeira missão. `verify` lá: 990 funções, 12 divergem além do sinal de zero; a de colisão (`0x11CAE0`→`0x1BF940`) é a suspeita. Ver `records/001-missao-colisao.md`.
+- U10: o cenário some na jogabilidade da primeira missão. Corrigido o alinhamento de `LQ/SQ` (colisão lia o ponto errado), mas o cenário continua sumindo. Ver `records/001-missao-colisao.md`.
 - U2: alvos reais dos 4546 saltos indiretos (só aparecem em execução).
 - U3: stubs (53 de syscall por nome do exportador + 115 do SDK por assinatura) substituem código do jogo pelo HLE do runtime; sem prova de equivalência.
 - U5: o PCSX2 para em `SUB` com `rt = 0x80000000` mesmo sem estouro matemático; comportamento no PS2 não verificado.
