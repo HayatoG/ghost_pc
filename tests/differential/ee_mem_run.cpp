@@ -12,6 +12,8 @@ uint8_t PS2Runtime::Load8(uint8_t*, R5900Context*, uint32_t) { std::exit(3); }
 uint16_t PS2Runtime::Load16(uint8_t*, R5900Context*, uint32_t) { std::exit(3); }
 uint32_t PS2Runtime::Load32(uint8_t*, R5900Context*, uint32_t) { std::exit(3); }
 uint64_t PS2Runtime::Load64(uint8_t*, R5900Context*, uint32_t) { std::exit(3); }
+__m128i PS2Runtime::Load128(uint8_t*, R5900Context*, uint32_t) { std::exit(3); }
+void PS2Runtime::Store128(uint8_t*, R5900Context*, uint32_t, __m128i) { std::exit(3); }
 void PS2Runtime::Store64(uint8_t*, R5900Context*, uint32_t, uint64_t) { std::exit(3); }
 void PS2Runtime::Store8(uint8_t*, R5900Context*, uint32_t, uint8_t) { std::exit(3); }
 void PS2Runtime::Store16(uint8_t*, R5900Context*, uint32_t, uint16_t) { std::exit(3); }

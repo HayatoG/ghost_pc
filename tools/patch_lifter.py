@@ -86,12 +86,33 @@ def copy_upstream(root: Path, name: str) -> Path:
     return target
 
 
+# LQ/SQ/LQC2/SQC2: o EE ignora os 4 bits baixos do endereco; o runtime fixado lia desalinhado.
+QUAD_OFFSET = "    const uint32_t offset = addr & PS2_RAM_MASK;\n"
+QUAD_FIXED = "    const uint32_t offset = addr & PS2_RAM_MASK & ~15u; // acesso de 128 bits alinhado\n"
+QUAD_READ = "static inline __m128i Ps2FastRead128(const uint8_t *rdram, uint32_t addr)\n{\n"
+QUAD_WRITE = "static inline void Ps2FastWrite128(uint8_t *rdram, uint32_t addr, __m128i value)\n{\n"
+QUAD_LOAD = "__m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)\n{\n"
+QUAD_STORE = "void PS2Runtime::Store128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, __m128i value)\n{\n"
+QUAD_ALIGN = "    vaddr &= ~15u;\n"
+
+
+def patch_quad_alignment(runtime: Path) -> None:
+    """Alinha em 16 bytes os tres caminhos de acesso de 128 bits."""
+    macros = runtime / "include/ps2_runtime_macros.h"
+    for anchor in (QUAD_READ, QUAD_WRITE):
+        replace_exact(macros, anchor + QUAD_OFFSET, anchor + QUAD_FIXED)
+    source = runtime / "src/lib/ps2_runtime.cpp"
+    for anchor in (QUAD_LOAD, QUAD_STORE):
+        replace_exact(source, anchor, anchor + QUAD_ALIGN)
+
+
 def patch_runtime(root: Path, runtime: Path) -> None:
     """O C++ emitido pelo lifter alterado chama ghost_mmi:: e ghost_vu0:: pelos macros do runtime."""
     for name in ("ghost_mmi.h", "ghost_vu0.h"):
         shutil.copy2(root / "src/ee" / name, runtime / "include" / name)
     replace_exact(runtime / "include/ps2_runtime_macros.h", MACROS_END,
                   f'#include "ghost_mmi.h"\n#include "ghost_vu0.h"\n\n{MACROS_END}')
+    patch_quad_alignment(runtime)
 
 
 def patch_guest_fp_mode(root: Path, runtime: Path) -> None:

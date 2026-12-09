@@ -82,6 +82,10 @@ def _epilogue() -> list[int]:
     return _li(8, DONE) + _li(9, MAGIC) + [_i(0x2B, 8, 9, 0), _i(0x04, 0, 0, -1), 0]  # sw magic; b .
 
 
+def _por_zero(rd: int) -> int:  # POR rd, $0, $0: zera os 128 bits
+    return (0x1C << 26) | (rd << 11) | (0x12 << 6) | 0x29
+
+
 def memory_program(groups: list[tuple[int, int]]) -> list[int]:
     """Um laco por palavra de load/store. Entrada por vetor: rt, rd, 16 bytes; saida: rd, 16 bytes.
     $4 = meio da janela (base), $5 = fonte de store, $6 = destino de load."""
@@ -91,6 +95,7 @@ def memory_program(groups: list[tuple[int, int]]) -> list[int]:
         code += _li(s2, count)
         loop = len(code)
         code += [_i(0x37, s0, t0, 16), _i(0x3F, s3, t0, 0), _i(0x37, s0, t0, 24), _i(0x3F, s3, t0, 8),
+                 _por_zero(5), _por_zero(6),   # metade alta definida (ld nao a altera)
                  _i(0x09, s3, 4, 8), _i(0x37, s0, 5, 0), _i(0x37, s0, 6, 8),
                  word,
                  _i(0x3F, s1, 6, 0), _i(0x37, s3, t0, 0), _i(0x3F, s1, t0, 8),

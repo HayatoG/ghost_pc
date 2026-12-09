@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Oraculo de loads/stores do EE (ate 64 bits): C++ levantado x PCSX2 interpretador.
+"""Oraculo de loads/stores do EE: C++ levantado x PCSX2 interpretador.
 
-Compara os 64 bits baixos do destino e a janela de 16 bytes. NAO COBERTO: LQ/SQ, parte alta de 128 bits,
-COP1/COP2, enderecos especiais. O PCSX2 e' um emulador, nao o hardware. Saida 0/1/2 como os demais.
+Compara os 64 bits baixos do destino e a janela de 16 bytes (SQ grava a metade alta zerada). NAO COBERTO: parte
+alta de 128 bits, LQC2/SQC2 (usam o mesmo acesso de LQ/SQ), demais COP1/COP2, enderecos especiais. O PCSX2 e' um emulador, nao o hardware. Saida 0/1/2 como os demais.
 """
 from __future__ import annotations
 
@@ -23,7 +23,9 @@ OPS = {"lb": (0x20, 1, False), "lh": (0x21, 2, False), "lwl": (0x22, 1, False), 
        "lbu": (0x24, 1, False), "lhu": (0x25, 2, False), "lwr": (0x26, 1, False), "lwu": (0x27, 4, False),
        "ld": (0x37, 8, False), "ldl": (0x1A, 1, False), "ldr": (0x1B, 1, False), "sb": (0x28, 1, True),
        "sh": (0x29, 2, True), "swl": (0x2A, 1, True), "sw": (0x2B, 4, True), "swr": (0x2E, 1, True),
-       "sd": (0x3F, 8, True), "sdl": (0x2C, 1, True), "sdr": (0x2D, 1, True)}
+       "sd": (0x3F, 8, True), "sdl": (0x2C, 1, True), "sdr": (0x2D, 1, True),
+       # 128 bits: o endereco desalinhado vai a todos os deslocamentos (o EE ignora os 4 bits baixos)
+       "lq": (0x1E, 1, False), "sq": (0x1F, 1, True)}
 
 
 def instructions() -> list[tuple[str, int]]:
@@ -64,7 +66,7 @@ def main() -> int:
                 "lifted": [f"{actual[0]:x}", actual[1].hex()], "oracle": [f"{wanted[0]:x}", wanted[1].hex()]}})
             entry["count"] += 1
     report = {"oracle": "PCSX2 interpretador", "encodings": len(cases), "vectors": len(rows),
-              "not_covered": ["lq/sq", "parte alta de 128 bits", "cop1/cop2", "enderecos especiais"],
+              "not_covered": ["parte alta de 128 bits", "cop1/cop2", "enderecos especiais"],
               "divergent_vectors": sum(e["count"] for e in divergences.values()), "divergences": divergences}
     (ROOT / "logs/differential_ee_pcsx2_memory.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2)[:5000])

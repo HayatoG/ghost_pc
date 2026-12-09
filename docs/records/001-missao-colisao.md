@@ -28,6 +28,14 @@ de saída, port e PCSX2 seguem caminhos diferentes ali. O primeiro ponto de dive
 - Latência das flags MAC: sonda no PCSX2 (`vsub.xy`, `vadd.z`, 0 a 4 `vnop`, `CFC2`) dá `0000`, como o port; sozinho,
   o `vsub.xy` dá `00c0`. PCSX2 é emulador: o hardware real não foi medido.
 
+## Causa da divergência em `0x11CAE0` (localizada)
+Reexecução avulsa das três funções (`0x11CAE0` → `0x1BF940` → `0x1BF590`), a partir da captura, reproduz o port bit a
+bit. Parando o código original no PCSX2 nos mesmos endereços (busca binária), tudo coincide até `0x1BFB64`:
+`lq $v0, 0xC($v0)`. O EE ignora os 4 bits baixos do endereço em `LQ/SQ/LQC2/SQC2`; o runtime fixado acessava o
+endereço desalinhado, e o raio testava um ponto errado.
+
+Correção: `patch_quad_alignment` em `tools/patch_lifter.py`. Oráculo PCSX2 de memória, agora com `LQ/SQ`: 723 de 6200
+vetores divergiam antes, 0 depois. `LQC2/SQC2` não têm vetor próprio: usam o mesmo acesso.
+
 ## Próximo passo
-Comparar o estado dentro de `0x1BF940` em cada `CFC2`: traço no port (cópia em `work/`) e reexecução no PCSX2
-parando nos mesmos endereços.
+Reconstruir o port, repetir o roteiro da missão e o `verify`, e ver o que resta.
