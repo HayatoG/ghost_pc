@@ -37,6 +37,7 @@ namespace ghost_verify
         std::vector<uint8_t> previous, entry; // RAM + scratchpad
         uint8_t entryState[kStateBytes]{};
         uint32_t wanted = 0, saved = 0, target = 0, back = 0;
+        uint64_t from = 0; // tick de vsync a partir do qual amostrar (GHOST_VERIFY_FROM)
         const char *reason = nullptr;
         bool active = false;
     };
@@ -53,6 +54,8 @@ namespace ghost_verify
             auto s = std::make_unique<State>();
             s->folder = folder;
             s->wanted = static_cast<uint32_t>(std::strtoul(wanted, nullptr, 10));
+            if (const char *from = std::getenv("GHOST_VERIFY_FROM"))
+                s->from = std::strtoull(from, nullptr, 10);
             std::ifstream list(forbidden);
             for (std::string line; std::getline(list, line);)
                 if (!line.empty())
@@ -117,7 +120,8 @@ namespace ghost_verify
     class Scope
     {
     public:
-        Scope(const uint8_t *rdram, const uint8_t *scratchpad, const Context &ctx, uint32_t target, uint32_t back)
+        Scope(const uint8_t *rdram, const uint8_t *scratchpad, const Context &ctx, uint32_t target, uint32_t back,
+              uint64_t tick)
             : m_rdram(rdram), m_scratchpad(scratchpad)
         {
             State *s = state();
@@ -128,7 +132,7 @@ namespace ghost_verify
                 taint("stub");
                 return;
             }
-            if (s->active || s->saved >= s->wanted || s->done.count(target) || s->failures[target] >= kAttempts)
+            if (s->active || tick < s->from || s->saved >= s->wanted || s->done.count(target) || s->failures[target] >= kAttempts)
                 return;
             m_owner = true;
             s->active = true;

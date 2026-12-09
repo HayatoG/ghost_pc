@@ -51,7 +51,8 @@ VERIFY_DISPATCH = """    const uint32_t entryPc = ctx->pc;
     targetFn(rdram, ctx, this);
 """
 VERIFY_SCOPE = """    const uint32_t entryPc = ctx->pc;
-    ghost_verify::Scope<R5900Context> verify(rdram, m_memory.getScratchpad(), *ctx, targetPc, fallthroughPc);
+    ghost_verify::Scope<R5900Context> verify(rdram, m_memory.getScratchpad(), *ctx, targetPc, fallthroughPc,
+                                           eeScheduler().currentVSyncTick());
     targetFn(rdram, ctx, this);
     verify.finish(*ctx);
 """

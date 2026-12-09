@@ -61,8 +61,8 @@ def stub_addresses(config: str) -> list[int]:
     return sorted({int(a, 16) for a in re.findall(r"@0x([0-9A-Fa-f]+)", block.group(1))}) if block else []
 
 
-def capture(source: Path, manifest: dict, samples: int, seconds: float, log_path: Path) -> dict:
-    """Roda o port gravando ate' `samples` funcoes distintas em work/verify/capture."""
+def capture(source: Path, manifest: dict, samples: int, seconds: float, log_path: Path, start: int = 0) -> dict:
+    """Roda o port gravando ate' `samples` funcoes distintas, a partir do tick `start`, em work/verify/capture."""
     folder = ROOT / "work/verify/capture"
     folder.mkdir(parents=True, exist_ok=True)
     for old in [*folder.glob("*.gvf"), *folder.glob("discarded.txt")]:
@@ -73,11 +73,11 @@ def capture(source: Path, manifest: dict, samples: int, seconds: float, log_path
     forbid = ROOT / "work/verify/forbid.txt"
     forbid.write_text("".join(f"{a:x}" + chr(10) for a in addresses), encoding="ascii")
     os.environ.update(GHOST_VERIFY_DIR=folder.as_posix(), GHOST_VERIFY_N=str(samples),
-                      GHOST_VERIFY_FORBID=forbid.as_posix())
+                      GHOST_VERIFY_FORBID=forbid.as_posix(), GHOST_VERIFY_FROM=str(start))
     try:
         report = run_game.run(ROOT, source, manifest, seconds, log_path)
     finally:
-        for name in ("GHOST_VERIFY_DIR", "GHOST_VERIFY_N", "GHOST_VERIFY_FORBID"):
+        for name in ("GHOST_VERIFY_DIR", "GHOST_VERIFY_N", "GHOST_VERIFY_FORBID", "GHOST_VERIFY_FROM"):
             del os.environ[name]
     discarded = folder / "discarded.txt"
     return {"captured": len(list(folder.glob("*.gvf"))),
@@ -327,6 +327,9 @@ def replay(pine: Pine, sample: dict, sequence: int, current: bytearray, wanted: 
     return output, returned
 
 
+MAX_STUCK = 40  # funcoes que nao voltam antes de desistir
+
+
 def verify(folder: Path) -> dict:
     files = sorted(folder.glob("*.gvf"))
     if not files:
@@ -334,6 +337,7 @@ def verify(folder: Path) -> dict:
     port_entry = bytearray(RAM_SIZE + SPR_PAGES * PAGE)
     emulator = start_emulator()
     results = []
+    stuck = 0
     try:
         pine = connect()
         current = read_memory(pine)
@@ -352,7 +356,16 @@ def verify(folder: Path) -> dict:
                             "return": f"{sample['back']:08x}", "differences": differences})
             print(f"{number}/{len(files)} {sample['target']:08x} {'ok' if not differences else differences[0]}", flush=True)
             if not returned:
-                break  # o harness ficou preso: as seguintes nao seriam confiaveis
+                # O harness ficou preso: um PCSX2 novo para as seguintes.
+                stuck += 1
+                if stuck > MAX_STUCK:
+                    break
+                emulator.kill()
+                emulator.wait()
+                time.sleep(3)
+                emulator = start_emulator()
+                pine = connect()
+                current = read_memory(pine)
     finally:
         emulator.kill()
         emulator.wait()

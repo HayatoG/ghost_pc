@@ -77,8 +77,7 @@ Não coberto: funções descartadas, memória do kernel, `$k0/$k1`, bits do FCR3
 
 ## Build (08/12/2026)
 MSVC 2022, 1434 unidades, 0 com `/fp:fast`, 1373 com `/fp:strict`; link concluído (137 MB). Sem LTCG (o `link.exe` estoura a pilha com `/GL`).
-A thread do jogo trunca (`src/ee/ghost_fp_mode.h`, Q6b): FPU na faixa normal sem diferença de 1 ULP; restam 14 casos de sinal de zero (`MAX`, `MIN`, `SQRT(-0)`).
-O link usa `/FORCE:MULTIPLE` (do projeto original): símbolos duplicados não falham.
+A thread do jogo trunca (`src/ee/ghost_fp_mode.h`, Q6b): FPU na faixa normal sem diferença de 1 ULP; restam 14 casos de sinal de zero (`MAX`, `MIN`, `SQRT(-0)`). O link usa `/FORCE:MULTIPLE` (do projeto original): símbolos duplicados não falham.
 
 ## Boot (Q7, 08/12/2026)
 Primeiro executável (sem correções), 20–30 s: o ELF carrega e executa; 0 alvos ausentes e 0 syscalls desconhecidas no log; **nenhum quadro**.
@@ -102,9 +101,10 @@ Não coberto: DISPFB da referência (suposto igual ao do port), alfa, saída de 
 O jogo descartava os botões: só aceita o pacote `0x73` (`0x101E30`) e o runtime listava um único modo de pad. PCSX2 2.8.2 com o PADMAN do disco: 2 modos `[4, 7]`; corrigido por alteração ancorada (`patch_pad_mode_table`).
 Com `CROSS` a cada 300 ticks: idioma → carga do memory card → logos → abertura → **título** ("Press START"); 0 alvos ausentes e 0 syscalls desconhecidas. Telas vistas, não comparadas com referência.
 `NEW GAME` (`tests/pads/new_game.pad`) travava no vídeo com chamada nula em `0x192E20`: o HLE punha descritores RPC falsos em `0x01F10000`, o jogo os sobrescrevia e 8 KB iam para `0x80362A23`. Pools movidos para a área do kernel (`patch_hle_pools`).
-Depois: vídeo completo e **primeira missão em 3D** (480 s de execução, 0 alvos ausentes). Controle na missão não testado.
+Depois: vídeo completo e cenas da primeira missão em 3D (0 alvos ausentes). **Com o controle do jogador, o cenário some e vem `CONTINUE`/`EXIT` sozinho** (sem nenhum botão); causa não medida (ver U10).
 
 ## Desconhecidos abertos
+- U10: o cenário some na jogabilidade da primeira missão. `verify` lá: 990 funções, 12 divergem além do sinal de zero; a de colisão (`0x11CAE0`→`0x1BF940`) é a suspeita. Ver `records/001-missao-colisao.md`.
 - U2: alvos reais dos 4546 saltos indiretos (só aparecem em execução).
 - U3: stubs (53 de syscall por nome do exportador + 115 do SDK por assinatura) substituem código do jogo pelo HLE do runtime; sem prova de equivalência.
 - U5: o PCSX2 para em `SUB` com `rt = 0x80000000` mesmo sem estouro matemático; comportamento no PS2 não verificado.

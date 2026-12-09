@@ -109,6 +109,7 @@ def main() -> int:
     parser.add_argument("--source", help="ISO original do jogo")
     parser.add_argument("--seconds", type=float, default=30, help="duracao dos alvos run, verify e frame")
     parser.add_argument("--samples", type=int, default=100, help="funcoes a capturar no alvo verify")
+    parser.add_argument("--from-tick", type=int, default=0, help="alvo verify: so' amostra a partir deste tick de vsync")
     parser.add_argument("--pad", type=Path, help="roteiro de botoes por tick de vsync (alvos run e verify)")
     args = parser.parse_args()
     (ROOT / "logs").mkdir(exist_ok=True)
@@ -165,7 +166,7 @@ def main() -> int:
             return 1
         manifest = json.loads((ROOT / "docs/binary-manifest.json").read_text(encoding="utf-8"))
         log.info("captura: %s", json.dumps(verify_functions.capture(
-            source, manifest, args.samples, args.seconds, ROOT / f"logs/run_{stamp}.log")))
+            source, manifest, args.samples, args.seconds, ROOT / f"logs/run_{stamp}.log", args.from_tick)))
         return verify_functions.main()
     if args.target == "frame":
         if not source or not source.is_file():
