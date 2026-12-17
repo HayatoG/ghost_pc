@@ -4,6 +4,10 @@
 
 Tudo que é **específico deste jogo** mora aqui. Ferramentas e regras genéricas ficam na raiz (`../AGENTS.md`, `../tools/`, `../docs/`) e valem também neste diretório. Leia a raiz primeiro.
 
+**Antes de começar:** ler `docs/STATUS.md`, `docs/QUEUE.md` e `docs/binary-manifest.json`. `CLAUDE.md` aponta para este arquivo.
+
+Se a base não for a pasta-pai (clone isolado), `../AGENTS.md` não carrega: ver as regras em `HayatoG/ps2_recomp`. As que mais pesam: commits e PRs **sem** atribuição a IA; commitar só quando o usuário pedir; `git fetch` antes de trabalhar e de publicar; pedir a vez da máquina antes de jobs pesados; nunca usar o modelo Fable; logs em `logs/`.
+
 ## Alvo
 
 | Item | Valor |
@@ -56,7 +60,50 @@ python -I ../tools/extract_iso.py "<iso>" work MODULES SYSTEM.CNF SLES_530.20
 python -I ../tools/iop_modules.py work/MODULES --json logs/iop_modules.json
 ```
 
+## Padrão 1:1 (REA)
+
+Adaptado, com palavras próprias, de [akitaonrails/rea-research](https://github.com/akitaonrails/rea-research) (commit `46ac5dc`). As regras da base e os pedidos do usuário prevalecem. Skill relacionada: `rea-game-recomp`.
+
+**Arquitetura travada: Tier 2, recompilação estática** (PS2Recomp + runtime HLE). Trocar de tier exige decisão do dono.
+
+### Proibições anti-desvio
+1. Não reescrever física, IA, combate ou scripts do jogo a partir de resumos de decompilação: a lógica vem do código levantado mecanicamente.
+2. Não editar C++ gerado à mão. Mudança pós-geração só por script idempotente que confere o padrão e a contagem exata, e falha se divergir.
+3. Citar endereço não é prova: só marcar como 1:1 o que foi comparado com um oráculo.
+4. Não declarar rotina completa deixando ramos ou finais de fora.
+5. Não confiar no pseudocódigo: conferir sinal, flags, deslocamentos e ponto fixo no disassembly.
+6. Simulação do guest presa ao tick original (PAL, 50 Hz): sem delta, relógio ou RNG do host na lógica do jogo (o runtime pode usá-los para apresentação e ritmo).
+7. Sem remendo por fase ou captura de tela: achar a rotina geral.
+8. Sem teste tautológico: o valor esperado vem de referência independente. Comparar o port consigo mesmo é regressão, não paridade.
+
+Toda melhoria visual ou de ritmo (widescreen, FPS, escala) tem chave A/B; desligada, o estado do guest é igual ao de referência. Não enfraquecer gate nem trocar hash para esconder divergência sem explicação.
+
+### REA e demais ferramentas
+`mcp__rea__*` serve de microscópio, não de conversor em lote: análise dirigida, resumo primeiro. No Windows não faz análise profunda de ELF MIPS: para o EE usar Ghidra/ReVa. Pendências vão para `docs/STATUS.md` (desconhecidos abertos), nunca para um stub silencioso. Se o servidor não conectar, avisar o usuário (`rea doctor`).
+
+### Disciplina de trabalho
+- `docs/QUEUE.md` define o próximo passo, na ordem do dono. Pedido direto do usuário vem antes.
+- Antes de investigar: "qual gate da fila isto destrava?". Nenhum: uma linha em `docs/PARKING.md`.
+- 3 commits ou ~3 h sem o gate andar: registrar o desconhecido, marcar o item como bloqueado e avisar o usuário.
+- Decisão que é do dono: `docs/QUESTIONS.md` e perguntar.
+- Registros longos em `docs/records/NNN-*.md`; `STATUS.md` com no máximo 120 linhas.
+- Um só agente integra mudanças; subagentes pesquisam ou propõem.
+- Do modelo original **não** adotamos: trabalhar sem encerrar o turno, commitar sozinho a cada marco, nem a separação de sala limpa para fontes GPL (este repositório é GPL-3.0; ver `docs/LEGAL.md`).
+
+### Marcos
+M0 hashes e oráculo → M1 cobertura e conformidade do lifter → M2 lockstep → M3 pixel e áudio → M4 controles, saves e melhorias. Não declarar um marco com o anterior vermelho. O trabalho atual está à frente dos gates M1/M2: ver a tabela em `docs/STATUS.md`.
+
+### Antes de commitar
+```
+python -I tools/check.py                      # manifesto, arquivos proibidos, STATUS, oráculo, dump
+python -m unittest discover -s tests          # testes do próprio gate
+powershell -NoProfile -File tools\regress.ps1 -Scenario menu   # árvore com build e dump
+```
+`SKIP` significa não verificado. Atualizar `docs/STATUS.md` só com números medidos.
+
 ## Estado
+
+> Histórico. O estado atual e os gates estão em `docs/STATUS.md`.
 
 - [x] ELF extraído, importado e analisado (7462 funções). crt0 em `0x00100008`; `FUN_001943e0` = provável `main`.
 - [x] Módulos IOP catalogados (`docs/iop-modules.md`).
